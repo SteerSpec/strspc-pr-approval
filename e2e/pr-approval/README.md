@@ -74,6 +74,14 @@ for the default branch's tip). The harness always runs the default branch's copy
 the enterprise owner's token; only the action under test comes from the SHA, and it runs in the
 sandbox with the sandbox's secrets. To test a branch's scenario changes, run `run.sh` locally.
 
+The workflow also runs on every promotion (`develop` → `main` in this repo) and tests its head: its
+`e2e` check, once required on `main`, keeps a release from shipping what the suite has not passed
+(E2E-005). A dispatch reports as `e2e (dispatch)`, so it never stands in for that check. It runs on
+`pull_request_target`, so the workflow and the harness are still the default branch's, and each run
+waits for the `e2e-sandbox` environment's reviewer. The caller is not re-triggered when it ends: the
+hourly sweep approves the promotion after it passes. A run cancelled while it waited for the sandbox
+leaves the check cancelled; re-run it.
+
 Each scenario starts from `sandbox.sh reset`: no harness PRs open, `develop` back on `main`, dry-run
 and merging off. `main` only moves forward (the enterprise Compliance ruleset forbids a force-push to
 the default branch), so the promotion scenarios close their promotion instead of merging it. Only

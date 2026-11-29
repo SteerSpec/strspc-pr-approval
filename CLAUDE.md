@@ -119,7 +119,7 @@ Everything is API calls; the action never checks out PR code.
   when a policy enables it (MERGE-001..005).
 - `presets/steerspec.yml` — the SteerSpec org policy; consumers `extends:` it or write their own.
 - `templates/pr-approval.yml` — the caller workflow repos copy.
-- `rules/` — the `dev.steerspec.prapproval` realm (`POLICY`, `APPROVE`, `MERGE`). A behaviour
+- `rules/` — the `dev.steerspec.prapproval` realm (`POLICY`, `APPROVE`, `MERGE`, and `E2E` for the e2e suite). A behaviour
   change in the scripts goes with a rule change. Edit only through the `strspc` CLI, with a
   `chore(rules):` title.
 - `vendor/js-yaml/` — js-yaml 4.1.0 (MIT), vendored because a composite action has no install step.
@@ -159,6 +159,8 @@ next sync.
 - **Rules live next to the code.** Each repo owns a realm under `rules/` that
   depends on `dev.steerspec.core`. Author rules through `strspc rule …` so the
   content hashes stay valid; never hand-edit rule JSON.
+  Each rule body holds one statement (RUL-004). Examples go in notes, not in the
+  rule body (NTE-020).
 - **Rule states.** Draft text may still change. Published text is final while
   the code may still violate it. Implemented is enforced in CI (`fail_on: [I]`);
   promote to Implemented only once the code complies.

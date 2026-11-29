@@ -1,0 +1,61 @@
+{
+  "$schema": "./_schema/entity.v1.schema.json",
+  "entity": {
+    "id": "E2E",
+    "title": "End-to-end coverage",
+    "description": "What the e2e suite must cover, and how its harness is kept apart from the code under test."
+  },
+  "rule_set": {
+    "version": "0.1.5",
+    "timestamp": "2026-11-29T10:26:17Z",
+    "hash": "blake3:64f4a2afe5e0d49a6e4e6b55b5eb1f41aeac18c409992f2a4c9ff5179c8c8bb4"
+  },
+  "rules": [
+    {
+      "id": "E2E-001",
+      "revision": 0,
+      "state": "D",
+      "body": "Every action.yml input and every APPROVE, POLICY and MERGE rule MUST have an e2e scenario or a stated exemption.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-11-28",
+      "supersedes": null
+    },
+    {
+      "id": "E2E-002",
+      "revision": 0,
+      "state": "D",
+      "body": "An e2e scenario MUST assert the decision and reason the action logged, not only the review it left or the absence of one.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-11-28",
+      "supersedes": null
+    },
+    {
+      "id": "E2E-003",
+      "revision": 0,
+      "state": "D",
+      "body": "The e2e harness, which holds the sandbox owner's token, MUST run only from the default branch of this repository.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-11-28",
+      "supersedes": null
+    },
+    {
+      "id": "E2E-004",
+      "revision": 0,
+      "state": "D",
+      "body": "The sandbox's caller MUST reference no secret other than the sandbox's own.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-11-28",
+      "supersedes": null
+    },
+    {
+      "id": "E2E-005",
+      "revision": 0,
+      "state": "D",
+      "body": "A promotion pull request into main MUST NOT merge until the e2e suite has passed on its head commit.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-11-29",
+      "supersedes": null
+    }
+  ],
+  "notes": []
+}

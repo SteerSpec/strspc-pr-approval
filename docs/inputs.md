@@ -16,7 +16,7 @@ Settings that decide *what* gets approved live in the policy file, not here — 
 | `policy-file` | `.strspc/pr-approval.yml` | Policy path, always read from the PR's base branch (POLICY-001) |
 | `dry-run` | `false` | `true` decides and reports without approving, withdrawing or merging |
 | `allow-no-checks` | `false` | `true` lets a head with no check runs be approved |
-| `companion-workflow` | `.github/workflows/auto-approve.yml` | strspc-pr-review's caller file. An `auto-approve` check is ignored only when a run of this file, started by an approver event, posted it; a finished one only when that event runs the default branch's copy, all but `pull_request_review` (APPROVE-002). Empty = this default; `off` = never ignored |
+| `companion-workflow` | `.github/workflows/auto-approve.yml` | strspc-pr-review's caller file. An `auto-approve` check is ignored only when a run of this file posted it, and then at any status when the run's event runs the default branch's copy of the file (schedule, `check_run`, `workflow_run`, `pull_request_target`, a dispatch of the default branch), or while unfinished when `pull_request_review` started it (APPROVE-002). Empty = this default; `off` = never ignored |
 
 ## Outputs
 

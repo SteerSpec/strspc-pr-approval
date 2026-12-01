@@ -90,12 +90,13 @@ policy and all. It differs in three ways:
   the checks are read again after approving (APPROVE-015), and the worst case is a skipped merge
   ("already merged") or two approvals of that head.
 
-A sweep runs on the default branch's tip, which is also the head of a promotion from it. Its check
-there judged other PRs, so a run of this job, or of strspc-pr-review's `auto-approve`, from its own
-workflow file for a schedule or a dispatch of the default branch is ignored, finished or not
-(APPROVE-002). Otherwise one red sweep would refuse every promotion until the next tick. Runs this
-job's own events start (`check_run`, `workflow_run`) land on that tip as well and still count, so a
-red one refuses a promotion until a later run of the same name succeeds. A dispatch
+A sweep runs on the default branch's tip, which is also the head of a promotion from it, and so do
+the runs a `check_run` or a `workflow_run` starts: GitHub runs those events from the default branch.
+Their checks there judged other PRs, so a run of this job, or of strspc-pr-review's `auto-approve`,
+from its own workflow file for a schedule, a `check_run`, a `workflow_run` or a dispatch of the
+default branch is ignored, finished or not (APPROVE-002). Otherwise one red run, a policy error on
+another PR say, would refuse every promotion until a later run of the same name succeeded. A run of
+the promotion's own events (`pull_request_target`, `pull_request_review`) still counts. A dispatch
 of another branch runs that branch's copy of the file, so it counts like any check, and the
 template's job `if:` admits a dispatch of the default branch only.
 

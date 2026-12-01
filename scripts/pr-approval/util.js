@@ -82,19 +82,26 @@ async function isCompanionRun({ github, owner, repo, cr, cache, companionWorkflo
   return Boolean(run) && COMPANION_EVENTS.has(run.event) && workflowFile(run.path) === companionWorkflow;
 }
 
-// A sweep (APPROVE-014) runs on the default branch's tip, which is the head of
-// every promotion from it. Its check there judged other PRs, not that code,
-// and one red sweep would refuse every such promotion until the next one. So a
-// run of this job or of the companion's, from its own workflow file, started
-// by a schedule or by a dispatch of the default branch, is ignored whether or
-// not it has finished (APPROVE-002). A dispatch of another branch runs that
-// branch's copy of the file, so it still counts.
-const SWEEP_EVENTS = new Set(['schedule', 'workflow_dispatch']);
-async function isSweepRun({ github, owner, repo, cr, cache, workflow, defaultBranch }) {
+// Some runs of this job, and of the companion's, judged other PRs rather than
+// this head, yet land on the default branch's tip, which is the head of every
+// promotion from it: GitHub runs a schedule, a check_run and a workflow_run
+// from the default branch, with its tip as their SHA. A sweep (APPROVE-014)
+// judges every open PR; a check_run or workflow_run run judges the PR of the
+// check or run behind it. One red run among them, a policy error on another
+// PR say, would refuse every promotion until a later run of the same name
+// succeeds. So a run of this job or of the companion's, from its own workflow
+// file, started by a schedule, a check_run, a workflow_run or a dispatch of the
+// default branch, is ignored whether or not it has finished (APPROVE-002). The
+// run that is evaluating does its own reading, so ignoring them hides nothing
+// it relies on. A dispatch of another branch runs that branch's copy of the
+// file, so it still counts.
+const DEFAULT_BRANCH_EVENTS = new Set(['schedule', 'check_run', 'workflow_run']);
+async function isDefaultBranchRun({ github, owner, repo, cr, cache, workflow, defaultBranch }) {
   if (!workflow) return false;
   const run = await workflowRunOf({ github, owner, repo, cr, cache });
-  if (!run || workflowFile(run.path) !== workflow || !SWEEP_EVENTS.has(run.event)) return false;
-  return run.event === 'schedule' || (Boolean(defaultBranch) && run.head_branch === defaultBranch);
+  if (!run || workflowFile(run.path) !== workflow) return false;
+  if (DEFAULT_BRANCH_EVENTS.has(run.event)) return true;
+  return run.event === 'workflow_dispatch' && Boolean(defaultBranch) && run.head_branch === defaultBranch;
 }
 
 async function fetchCheckRuns({
@@ -122,8 +129,8 @@ async function fetchCheckRuns({
   for (const cr of all) {
     if (cr == null) continue;
     if (cr.details_url && selfRunRe.test(cr.details_url)) continue;
-    const sweepOf = selfJobs.has(cr.name) ? selfWorkflow : (companionJobs.has(cr.name) ? companionWorkflow : '');
-    if (sweepOf && await isSweepRun({ github, owner, repo, cr, cache, workflow: sweepOf, defaultBranch })) continue;
+    const workflowOf = selfJobs.has(cr.name) ? selfWorkflow : (companionJobs.has(cr.name) ? companionWorkflow : '');
+    if (workflowOf && await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow: workflowOf, defaultBranch })) continue;
     if (cr.status !== 'completed') {
       if (selfJobs.has(cr.name)) continue;
       if (companionJobs.has(cr.name) && await isCompanionRun({ github, owner, repo, cr, cache, companionWorkflow })) continue;

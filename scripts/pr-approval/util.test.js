@@ -290,7 +290,7 @@ test('APPROVE-002: a failing CI job sharing this job\'s name still blocks; cance
   assert.deepEqual(runs.filter(util.isFailedCheck).map((r) => r.id).sort(), [3, 5]);
 });
 
-test('APPROVE-002/014: a sweep run of this job or the companion is ignored, finished or not', async () => {
+test('APPROVE-002/014: a default-branch run of this job or the companion is ignored, finished or not', async () => {
   const self = '.github/workflows/pr-approval.yml';
   const check = (id, name, run, status = 'completed', conclusion = 'failure') => ({
     id, name, status, conclusion: status === 'completed' ? conclusion : null, app: { ...actionsApp, id }, details_url: jobUrl(run),
@@ -303,6 +303,10 @@ test('APPROVE-002/014: a sweep run of this job or the companion is ignored, fini
     904: { event: 'pull_request_target', path: self }, // a finished event run still counts
     910: { event: 'schedule' }, // companion sweep, default auto-approve.yml
     911: { event: 'schedule', path: '.github/workflows/other.yml' },
+    920: { event: 'check_run', path: self }, // judged another PR (cg2)
+    921: { event: 'workflow_run', path: self },
+    922: { event: 'workflow_run', path: '.github/workflows/nightly.yml' }, // other workflow, same job name
+    930: { event: 'workflow_run' }, // companion, default auto-approve.yml
   };
   const pages = [[
     check(1, 'strspc-pr-approval', 900),
@@ -314,18 +318,22 @@ test('APPROVE-002/014: a sweep run of this job or the companion is ignored, fini
     check(7, 'auto-approve', 910),
     check(8, 'auto-approve', 911),
     check(9, 'strspc-pr-approval', 900, 'in_progress'),
+    check(10, 'strspc-pr-approval', 920),
+    check(11, 'strspc-pr-approval', 921),
+    check(12, 'strspc-pr-approval', 922),
+    check(13, 'auto-approve', 930),
   ]];
   const ids = async (opts) => (await util.fetchCheckRuns({
     github: companionGithub(pages, events), context: ctx, owner: 'o', repo: 'r', headSha: 'abc', ...opts,
   })).map((r) => r.id).sort((a, b) => a - b);
-  assert.deepEqual(await ids({ selfWorkflow: self, defaultBranch: 'develop' }), [3, 4, 5, 8]);
+  assert.deepEqual(await ids({ selfWorkflow: self, defaultBranch: 'develop' }), [3, 4, 5, 8, 12]);
   // Without the default branch, no dispatch is proven to be of it.
-  assert.deepEqual(await ids({ selfWorkflow: self }), [2, 3, 4, 5, 8]);
+  assert.deepEqual(await ids({ selfWorkflow: self }), [2, 3, 4, 5, 8, 12]);
   // Without its own workflow file, this job's finished runs all count; the
   // unfinished one is still its own.
-  assert.deepEqual(await ids({ defaultBranch: 'develop' }), [1, 2, 3, 4, 5, 8]);
+  assert.deepEqual(await ids({ defaultBranch: 'develop' }), [1, 2, 3, 4, 5, 8, 10, 11, 12]);
   // companion-workflow: off drops the companion's exemption too.
-  assert.deepEqual(await ids({ selfWorkflow: self, defaultBranch: 'develop', companionWorkflow: '' }), [3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(await ids({ selfWorkflow: self, defaultBranch: 'develop', companionWorkflow: '' }), [3, 4, 5, 6, 7, 8, 12, 13]);
 });
 
 test('fetchCheckRuns stops on an empty page even if total_count says more', async () => {

@@ -300,13 +300,14 @@ test('APPROVE-002/014: a default-branch run of this job or the companion is igno
     901: { event: 'workflow_dispatch', path: self, head_branch: 'develop' },
     902: { event: 'workflow_dispatch', path: self, head_branch: 'feature/x' }, // a branch's copy
     903: { event: 'schedule', path: '.github/workflows/nightly.yml' }, // other workflow, same job name
-    904: { event: 'pull_request_target', path: self }, // a finished event run still counts
+    904: { event: 'pull_request_review', path: self }, // the PR's copy of the file: still counts
     910: { event: 'schedule' }, // companion sweep, default auto-approve.yml
     911: { event: 'schedule', path: '.github/workflows/other.yml' },
     920: { event: 'check_run', path: self }, // judged another PR (cg2)
     921: { event: 'workflow_run', path: self },
     922: { event: 'workflow_run', path: '.github/workflows/nightly.yml' }, // other workflow, same job name
     930: { event: 'workflow_run' }, // companion, default auto-approve.yml
+    940: { event: 'pull_request_target', path: self },
   };
   const pages = [[
     check(1, 'strspc-pr-approval', 900),
@@ -322,6 +323,7 @@ test('APPROVE-002/014: a default-branch run of this job or the companion is igno
     check(11, 'strspc-pr-approval', 921),
     check(12, 'strspc-pr-approval', 922),
     check(13, 'auto-approve', 930),
+    check(14, 'strspc-pr-approval', 940),
   ]];
   const ids = async (opts) => (await util.fetchCheckRuns({
     github: companionGithub(pages, events), context: ctx, owner: 'o', repo: 'r', headSha: 'abc', ...opts,
@@ -331,7 +333,7 @@ test('APPROVE-002/014: a default-branch run of this job or the companion is igno
   assert.deepEqual(await ids({ selfWorkflow: self }), [2, 3, 4, 5, 8, 12]);
   // Without its own workflow file, this job's finished runs all count; the
   // unfinished one is still its own.
-  assert.deepEqual(await ids({ defaultBranch: 'develop' }), [1, 2, 3, 4, 5, 8, 10, 11, 12]);
+  assert.deepEqual(await ids({ defaultBranch: 'develop' }), [1, 2, 3, 4, 5, 8, 10, 11, 12, 14]);
   // companion-workflow: off drops the companion's exemption too.
   assert.deepEqual(await ids({ selfWorkflow: self, defaultBranch: 'develop', companionWorkflow: '' }), [3, 4, 5, 6, 7, 8, 12, 13]);
 });

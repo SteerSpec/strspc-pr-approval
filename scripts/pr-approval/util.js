@@ -36,8 +36,9 @@ const isFailedCheck = (cr) =>
 // Check runs for a SHA, without this workflow's own run or an UNFINISHED run
 // of a check with this job's name (a sibling the concurrency group is about to
 // cancel), deduped by (name, app) keeping the latest attempt. A completed run
-// with the same name still counts: names are not unique across workflows, so
-// it may be someone's CI. A cancelled sibling passes anyway (see above).
+// with the same name still counts, unless it is proven a default-branch run of
+// this job (isDefaultBranchRun below): names are not unique across workflows,
+// so it may be someone's CI. A cancelled sibling passes anyway (see above).
 // Job names of the companion approver, strspc-pr-review (its caller's job id).
 // Both actions start on the same events, so each finds the other's job still
 // running; waiting on it stalls the PR, since its completion re-triggers
@@ -82,20 +83,22 @@ async function isCompanionRun({ github, owner, repo, cr, cache, companionWorkflo
   return Boolean(run) && COMPANION_EVENTS.has(run.event) && workflowFile(run.path) === companionWorkflow;
 }
 
-// Some runs of this job, and of the companion's, judged other PRs rather than
-// this head, yet land on the default branch's tip, which is the head of every
-// promotion from it: GitHub runs a schedule, a check_run and a workflow_run
-// from the default branch, with its tip as their SHA. A sweep (APPROVE-014)
-// judges every open PR; a check_run or workflow_run run judges the PR of the
-// check or run behind it. One red run among them, a policy error on another
+// A run of this job, or of the companion's, gates approval; it does not test
+// the code, and the run that is evaluating does all of its reading again. Most
+// of them also land on a head they did not judge: GitHub runs a schedule, a
+// check_run and a workflow_run from the default branch with its tip as their
+// SHA, the head of every promotion from it, and those runs judged other PRs
+// (APPROVE-014 sweeps judge them all). One red run, a policy error on another
 // PR say, would refuse every promotion until a later run of the same name
-// succeeds. So a run of this job or of the companion's, from its own workflow
-// file, started by a schedule, a check_run, a workflow_run or a dispatch of the
-// default branch, is ignored whether or not it has finished (APPROVE-002). The
-// run that is evaluating does its own reading, so ignoring them hides nothing
-// it relies on. A dispatch of another branch runs that branch's copy of the
-// file, so it still counts.
-const DEFAULT_BRANCH_EVENTS = new Set(['schedule', 'check_run', 'workflow_run']);
+// succeeded. So a run of this job or of the companion's, from its own workflow
+// file, started by an event GitHub runs from the default branch's copy of that
+// file (schedule, check_run, workflow_run, pull_request_target, or a dispatch
+// of the default branch) is ignored whether or not it has finished
+// (APPROVE-002). Those copies are reviewed, so no PR can name a check of its
+// own into this exemption. A pull_request_review run, or a dispatch of another
+// branch, runs the PR's or that branch's copy of the file, so it still counts:
+// a red one stays until that job is re-run or its event comes again.
+const DEFAULT_BRANCH_EVENTS = new Set(['schedule', 'check_run', 'workflow_run', 'pull_request_target']);
 async function isDefaultBranchRun({ github, owner, repo, cr, cache, workflow, defaultBranch }) {
   if (!workflow) return false;
   const run = await workflowRunOf({ github, owner, repo, cr, cache });

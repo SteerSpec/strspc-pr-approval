@@ -7,8 +7,8 @@
   },
   "rule_set": {
     "version": "0.1.23",
-    "timestamp": "2026-12-01T19:16:33Z",
-    "hash": "blake3:f707c87a62f31d44c4bc1d3cdafd9678bc59263c3054e4488974c24a279e0bb5"
+    "timestamp": "2026-12-01T19:20:18Z",
+    "hash": "blake3:06bd215d4687698c17aaab34a87cbe081a69c2f2c249fbfbb6f52dc3be13ad24"
   },
   "rules": [
     {
@@ -24,7 +24,7 @@
       "id": "APPROVE-002",
       "revision": 4,
       "state": "D",
-      "body": "The action MUST NOT approve a pull request while any check on its head is unfinished or has concluded with anything other than success, neutral, skipped, cancelled or stale, ignoring only unfinished runs of its own job, unfinished strspc-pr-review auto-approve runs that GitHub Actions started from the configured companion workflow file for pull_request_target, pull_request_review, check_run or workflow_run, and any run of either job that GitHub Actions started from its own workflow file for a schedule, a check_run, a workflow_run or a dispatch of the default branch, since these gate approval or judge other pull requests rather than test the code.",
+      "body": "The action MUST NOT approve a pull request while any check on its head is unfinished or has concluded with anything other than success, neutral, skipped, cancelled or stale, ignoring only unfinished runs of its own job, unfinished strspc-pr-review auto-approve runs that GitHub Actions started from the configured companion workflow file for pull_request_target, pull_request_review, check_run or workflow_run, and any run of either job that GitHub Actions started from its own workflow file for a schedule, a check_run, a workflow_run, a pull_request_target or a dispatch of the default branch, since these run the default branch's copy of that file and gate approval rather than test the code.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-09",
       "supersedes": null

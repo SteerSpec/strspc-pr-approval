@@ -42,7 +42,8 @@ here (or keep its `base-branch` to `develop` and the bot heads out of it), and u
 
 The two also run on the same events, so each finds the other's job still running. This action
 therefore ignores an unfinished `auto-approve` check (strspc-pr-review's job id), just as it ignores
-its own; a finished one counts like any other check (APPROVE-002). A name alone proves nothing, so
+its own. A finished one, of either job, is ignored only when its event runs the default branch's copy
+of the workflow file, so not a `pull_request_review` run ([below](#the-sweep), APPROVE-002). A name alone proves nothing, so
 the check must also come from a GitHub Actions run of the `companion-workflow` file (default
 `.github/workflows/auto-approve.yml`) started by `pull_request_target`, `pull_request_review`,
 `check_run` or `workflow_run`. CI runs on `pull_request`, `push` or
@@ -92,11 +93,14 @@ policy and all. It differs in three ways:
 
 A sweep runs on the default branch's tip, which is also the head of a promotion from it, and so do
 the runs a `check_run` or a `workflow_run` starts: GitHub runs those events from the default branch.
-Their checks there judged other PRs, so a run of this job, or of strspc-pr-review's `auto-approve`,
-from its own workflow file for a schedule, a `check_run`, a `workflow_run` or a dispatch of the
-default branch is ignored, finished or not (APPROVE-002). Otherwise one red run, a policy error on
-another PR say, would refuse every promotion until a later run of the same name succeeded. A run of
-the promotion's own events (`pull_request_target`, `pull_request_review`) still counts. A dispatch
+Most of their checks there judged other PRs, and one red run, a policy error on another PR say, would refuse
+every promotion until a later run of the same name succeeded. A run of this job only gates approval,
+and the run that is evaluating reads everything again, so a run of this job, or of strspc-pr-review's
+`auto-approve`, from its own workflow file is ignored, finished or not, whenever its event runs the
+default branch's copy of that file: a schedule, a `check_run`, a `workflow_run`, a
+`pull_request_target`, or a dispatch of the default branch (APPROVE-002). A `pull_request_review`
+run runs the PR's copy, so it counts like any check, and a red one stays until that job is re-run
+or the PR gets a new review. A dispatch
 of another branch runs that branch's copy of the file, so it counts like any check, and the
 template's job `if:` admits a dispatch of the default branch only.
 

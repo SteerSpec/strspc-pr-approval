@@ -47,6 +47,9 @@ function makeRepo({
     graphql: async (query, { number }) => {
       assert.match(query, /authorCanPushToRepository/);
       assert.match(query, /mergedBy \{ login \}/);
+      for (const t of ['AUTO_MERGE_ENABLED_EVENT', 'AUTO_SQUASH_ENABLED_EVENT', 'AUTO_REBASE_ENABLED_EVENT', 'ADDED_TO_MERGE_QUEUE_EVENT']) {
+        assert.ok(query.includes(t), t);
+      }
       calls.sourceReviews += 1;
       const page = { nodes: reviews[number] || [], pageInfo: { hasNextPage: truncated.includes(number) } };
       const merger = number in mergedBy ? mergedBy[number] : 'merger';
@@ -384,7 +387,7 @@ test('trusted-mergers: a change request still standing refuses, even from a trus
 test('trusted-mergers: a PR auto-merge was enabled on gets no credit (filteredCount, not totalCount)', async () => {
   const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'owner' }, autoMerged: [12] });
   const out = await trustedProvenance(repo, ['owner']);
-  assert.match(out.reason, /came from #12, which has no standing approval and was merged by auto-merge, which signs off no particular head$/);
+  assert.match(out.reason, /came from #12, which has no standing approval and went through auto-merge or a merge queue, which signs off no particular head$/);
 });
 
 test('trusted-mergers: a missing auto-merge count is not proof that auto-merge was off', async () => {
@@ -396,7 +399,7 @@ test('trusted-mergers: a missing auto-merge count is not proof that auto-merge w
     return out;
   };
   const out = await trustedProvenance(repo, ['owner']);
-  assert.match(out.reason, /merged by auto-merge/);
+  assert.match(out.reason, /auto-merge or a merge queue/);
 });
 
 test('trusted-mergers: more reviews than one page cannot be judged, so a trusted merge does not stand in', async () => {

@@ -42,7 +42,9 @@ const SOURCE_REVIEWS_QUERY = `query ($owner: String!, $repo: String!, $number: I
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       mergedBy { login }
-      autoMerge: timelineItems(itemTypes: [AUTO_MERGE_ENABLED_EVENT]) { filteredCount }
+      autoMerge: timelineItems(itemTypes: [
+        AUTO_MERGE_ENABLED_EVENT, AUTO_SQUASH_ENABLED_EVENT, AUTO_REBASE_ENABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT
+      ]) { filteredCount }
       reviews(first: 100) {
         pageInfo { hasNextPage }
         nodes {
@@ -119,9 +121,10 @@ async function sourceVerdict({ github, owner, repo, source }) {
 // an account that can bypass the head branch's review rule merges such a PR,
 // so the merge is that account's deliberate sign-off; the policy names whose
 // sign-off is accepted, and the summary names every PR that relied on it. It
-// is a sign-off only when that account merged the head it saw: auto-merge
-// credits the merge to whoever enabled it, though commits may land after, so a
-// PR auto-merge was ever enabled on gets no credit. Nor does one with a change
+// is a sign-off only when that account merged the head it saw: auto-merge (of
+// any method) and a merge queue credit the merge to whoever enabled or queued
+// it, though commits may land after, so a PR either was ever used on gets no
+// credit. Nor does one with a change
 // request still standing: dismiss it first, on the record.
 // Measured 2026-12-01 over 8 SteerSpec repos: 336 of 968 develop PRs since
 // October had no standing approval, and the repo owner merged all but one.
@@ -159,7 +162,7 @@ async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha
     if (!byTrusted(v)) return `was merged by ${v.mergedBy || 'an unknown account'}, not a trusted merger`;
     if (v.unjudged) return 'has more reviews than one page, so whether changes were requested cannot be told';
     if (v.changesRequested) return `still had a change request when ${v.mergedBy} merged it`;
-    if (v.autoMerge) return `was merged by auto-merge, which signs off no particular head`;
+    if (v.autoMerge) return 'went through auto-merge or a merge queue, which signs off no particular head';
     return null;
   };
 

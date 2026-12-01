@@ -95,8 +95,9 @@ can bypass do so deliberately (they read Copilot's review and merge anyway), nam
 
 A develop PR without a standing approval then counts when one of these accounts merged it (logins
 compare without case), the account's own merge of the head it saw. So it does not count when anyone's
-change request still stood at the merge (dismiss it first, on the record), or when auto-merge was
-ever enabled on the PR: auto-merge credits whoever enabled it, though commits may land after. Any other merger, such as a workflow's `github-actions`, still refuses the
+change request still stood at the merge (dismiss it first, on the record), or when auto-merge (any
+method) or a merge queue was ever used on the PR: they credit whoever enabled or queued it, though
+commits may land after. Any other merger, such as a workflow's `github-actions`, still refuses the
 promotion, and the reason names who merged it. The approval names every PR that relied on a
 trusted merger, so the review on the promotion shows what was vouched for and by which rule. This
 widens what a promotion approval proves, from "every change was approved" to "every change was

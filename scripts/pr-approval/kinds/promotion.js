@@ -42,6 +42,7 @@ const SOURCE_REVIEWS_QUERY = `query ($owner: String!, $repo: String!, $number: I
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       mergedBy { login }
+      autoMerge: timelineItems(itemTypes: [AUTO_MERGE_ENABLED_EVENT]) { filteredCount }
       reviews(first: 100) {
         pageInfo { hasNextPage }
         nodes {
@@ -68,7 +69,12 @@ const SOURCE_REVIEWS_QUERY = `query ($owner: String!, $repo: String!, $number: I
 // checkProvenance: these rules cost nothing beyond the PRs that had no approval
 // when they merged. `reviews` are SOURCE_REVIEWS_QUERY nodes.
 function hasStandingApproval(reviews, { headSha, mergedAt } = {}) {
-  if (!headSha) return false;
+  return reviewStanding(reviews, { headSha, mergedAt }).approved;
+}
+
+// The reviews as they stood at the merge: an approval of the merged head, and
+// whether anyone's latest decisive review still requested changes.
+function reviewStanding(reviews, { headSha, mergedAt } = {}) {
   const latest = new Map();
   // Strictly before: timestamps have one-second precision, so a tie cannot be
   // shown to precede the merge.
@@ -80,22 +86,28 @@ function hasStandingApproval(reviews, { headSha, mergedAt } = {}) {
     if (r.state === 'DISMISSED') latest.delete(r.author.login);
   }
   const standing = [...latest.values()];
-  if (standing.some((r) => r.state === 'CHANGES_REQUESTED')) return false;
-  return standing.some((r) => r.authorCanPushToRepository && r.commit && r.commit.oid === headSha);
+  const changesRequested = standing.some((r) => r.state === 'CHANGES_REQUESTED');
+  const approved = Boolean(headSha) && !changesRequested
+    && standing.some((r) => r.authorCanPushToRepository && r.commit && r.commit.oid === headSha);
+  return { approved, changesRequested };
 }
 
-// Whether the PR had a standing approval, and who merged it. More reviews than
-// one page cannot be judged, so the PR reads as unapproved.
+// Whether the PR had a standing approval, and whether a trusted merger's merge
+// could stand in for one: who merged it, whether anyone still requested
+// changes, and whether auto-merge was ever enabled on it. More reviews than one
+// page cannot be judged, so the PR reads as unapproved and unjudged.
 async function sourceVerdict({ github, owner, repo, source }) {
   const data = await github.graphql(SOURCE_REVIEWS_QUERY, { owner, repo, number: source.number });
   const pull = data.repository.pullRequest;
   const mergedBy = (pull.mergedBy && pull.mergedBy.login) || null;
+  // filteredCount, not totalCount: totalCount counts the whole timeline.
+  const autoMerge = !(pull.autoMerge && pull.autoMerge.filteredCount === 0);
   const { nodes, pageInfo } = pull.reviews;
-  if (pageInfo.hasNextPage) return { approved: false, mergedBy };
-  const approved = hasStandingApproval(nodes, {
+  if (pageInfo.hasNextPage) return { approved: false, unjudged: true, mergedBy, autoMerge };
+  const { approved, changesRequested } = reviewStanding(nodes, {
     headSha: source.head && source.head.sha, mergedAt: source.merged_at,
   });
-  return { approved, mergedBy };
+  return { approved, changesRequested, mergedBy, autoMerge };
 }
 
 // Proves every commit of the promotion reached headRef through a merged PR with
@@ -106,7 +118,11 @@ async function sourceVerdict({ github, owner, repo, source }) {
 // standing approval still counts when one of these accounts merged it. Only
 // an account that can bypass the head branch's review rule merges such a PR,
 // so the merge is that account's deliberate sign-off; the policy names whose
-// sign-off is accepted, and the summary names every PR that relied on it.
+// sign-off is accepted, and the summary names every PR that relied on it. It
+// is a sign-off only when that account merged the head it saw: auto-merge
+// credits the merge to whoever enabled it, though commits may land after, so a
+// PR auto-merge was ever enabled on gets no credit. Nor does one with a change
+// request still standing: dismiss it first, on the record.
 // Measured 2026-12-01 over 8 SteerSpec repos: 336 of 968 develop PRs since
 // October had no standing approval, and the repo owner merged all but one.
 //
@@ -138,6 +154,14 @@ async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha
     return verdicts.get(source.number);
   };
   const byTrusted = (v) => Boolean(v.mergedBy) && trusted.has(v.mergedBy.toLowerCase());
+  // Why a trusted merger's merge does not stand in, or null when it does.
+  const notSignedOff = (v) => {
+    if (!byTrusted(v)) return `was merged by ${v.mergedBy || 'an unknown account'}, not a trusted merger`;
+    if (v.unjudged) return 'has more reviews than one page, so whether changes were requested cannot be told';
+    if (v.changesRequested) return `still had a change request when ${v.mergedBy} merged it`;
+    if (v.autoMerge) return `was merged by auto-merge, which signs off no particular head`;
+    return null;
+  };
 
   for (const { sha } of commits) {
     const short = sha.slice(0, 8);
@@ -152,9 +176,13 @@ async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha
     // commits it inherited from an unapproved PR merged before it.
     for (const p of merged) {
       const v = await verdictOf(p);
-      if (v.approved || byTrusted(v)) continue;
-      const by = trusted.size ? ` and was merged by ${v.mergedBy || 'an unknown account'}, not a trusted merger` : '';
-      return { ok: false, reason: `commit ${short} came from #${p.number}, which has no standing approval${by}` };
+      if (v.approved) continue;
+      const why = trusted.size ? notSignedOff(v) : null;
+      if (trusted.size && !why) continue;
+      return {
+        ok: false,
+        reason: `commit ${short} came from #${p.number}, which has no standing approval${why ? ` and ${why}` : ''}`,
+      };
     }
   }
   const all = [...verdicts.entries()];
@@ -181,8 +209,10 @@ function validateOptions(options) {
   const errors = Object.keys(opts).filter((k) => !OPTION_KEYS.includes(k)).map((k) => `unknown option ${k}`);
   if ('trusted-mergers' in opts) {
     const list = opts['trusted-mergers'];
-    if (!Array.isArray(list) || list.length === 0 || !list.every((l) => typeof l === 'string' && l.trim() !== '')) {
-      errors.push('trusted-mergers must be a non-empty list of logins');
+    // A padded login would validate and then never match, so it is refused.
+    const isLogin = (l) => typeof l === 'string' && l !== '' && l === l.trim();
+    if (!Array.isArray(list) || list.length === 0 || !list.every(isLogin)) {
+      errors.push('trusted-mergers must be a non-empty list of logins, without spaces');
     }
   }
   return errors;

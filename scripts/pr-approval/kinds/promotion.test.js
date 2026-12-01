@@ -39,6 +39,7 @@ function makeRepo({
   reviews = { 11: [approval(11)], 12: [approval(12)] },
   truncated = [],
   mergedBy = {},
+  autoMerged = [],
 } = {}) {
   const calls = { listCommits: 0, sourceReviews: 0, compare: 0 };
   const github = {
@@ -49,7 +50,8 @@ function makeRepo({
       calls.sourceReviews += 1;
       const page = { nodes: reviews[number] || [], pageInfo: { hasNextPage: truncated.includes(number) } };
       const merger = number in mergedBy ? mergedBy[number] : 'merger';
-      return { repository: { pullRequest: { mergedBy: merger && { login: merger }, reviews: page } } };
+      const autoMerge = { totalCount: 15, filteredCount: autoMerged.includes(number) ? 1 : 0 };
+      return { repository: { pullRequest: { mergedBy: merger && { login: merger }, autoMerge, reviews: page } } };
     },
     rest: {
       repos: {
@@ -114,8 +116,8 @@ test('defaultMatch: develop into main', () => {
 test('validateOptions: only trusted-mergers, as a non-empty list of logins', () => {
   assert.deepEqual(promotion.validateOptions({}), []);
   assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': ['owner'] }), []);
-  for (const bad of [[], 'owner', [''], ['  '], [1], null]) {
-    assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': bad }), ['trusted-mergers must be a non-empty list of logins'], JSON.stringify(bad));
+  for (const bad of [[], 'owner', [''], ['  '], [' owner '], [1], null]) {
+    assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': bad }), ['trusted-mergers must be a non-empty list of logins, without spaces'], JSON.stringify(bad));
   }
   assert.deepEqual(promotion.validateOptions({ provenance: false }), ['unknown option provenance']);
   assert.deepEqual(promotion.validateOptions({ a: 1, b: 2 }), ['unknown option a', 'unknown option b']);
@@ -371,11 +373,36 @@ test('trusted-mergers: an unknown merger does not match', async () => {
   assert.match(out.reason, /merged by an unknown account, not a trusted merger$/);
 });
 
-test('trusted-mergers: a change request still has no standing approval, but the trusted merge stands in', async () => {
+test('trusted-mergers: a change request still standing refuses, even from a trusted merger', async () => {
   const repo = makeRepo({
     reviews: { 11: [approval(11)], 12: [approval(12, { state: 'CHANGES_REQUESTED' })] }, mergedBy: { 12: 'owner' },
   });
-  assert.deepEqual(await trustedProvenance(repo, ['owner']), { ok: true, commits: 2, prs: 1, trusted: [12] });
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.match(out.reason, /came from #12, which has no standing approval and still had a change request when owner merged it$/);
+});
+
+test('trusted-mergers: a PR auto-merge was enabled on gets no credit (filteredCount, not totalCount)', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'owner' }, autoMerged: [12] });
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.match(out.reason, /came from #12, which has no standing approval and was merged by auto-merge, which signs off no particular head$/);
+});
+
+test('trusted-mergers: a missing auto-merge count is not proof that auto-merge was off', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'owner' } });
+  const graphql = repo.github.graphql;
+  repo.github.graphql = async (...a) => {
+    const out = await graphql(...a);
+    delete out.repository.pullRequest.autoMerge;
+    return out;
+  };
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.match(out.reason, /merged by auto-merge/);
+});
+
+test('trusted-mergers: more reviews than one page cannot be judged, so a trusted merge does not stand in', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'owner' }, truncated: [12] });
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.match(out.reason, /more reviews than one page, so whether changes were requested cannot be told$/);
 });
 
 test('trusted-mergers: without the option the reason is unchanged', async () => {

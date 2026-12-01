@@ -7,8 +7,8 @@
   },
   "rule_set": {
     "version": "0.1.24",
-    "timestamp": "2026-12-01T20:41:43Z",
-    "hash": "blake3:000dc4a1bac581757ff8125c92b0eb8b8e93fbc8e5fc10dbe36e019664e8693c"
+    "timestamp": "2026-12-01T20:51:30Z",
+    "hash": "blake3:b72337de367c0b6fca84a0c23b72b2d393617fc1677822f241dd96cfb585db3e"
   },
   "rules": [
     {
@@ -51,7 +51,7 @@
       "id": "APPROVE-005",
       "revision": 1,
       "state": "D",
-      "body": "The action MUST approve a promotion pull request only when its head is in this repository and is the tip of the head branch, its title is of type chore and is not marked breaking, its checks pass, and every commit came from a merged pull request into the head branch that, at its merge, had an approval of its final head from a reviewer with push access and no outstanding request for changes, or that was merged by an account the policy names as a trusted merger.",
+      "body": "The action MUST approve a promotion pull request only when its head is in this repository and is the tip of the head branch, its title is of type chore and is not marked breaking, its checks pass, and every commit came from a merged pull request into the head branch that, at its merge, had no outstanding request for changes and either had an approval of its final head from a reviewer with push access or was merged, without auto-merge, by an account the policy names as a trusted merger.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-09",
       "supersedes": null

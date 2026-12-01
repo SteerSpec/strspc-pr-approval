@@ -41,14 +41,14 @@ here (or keep its `base-branch` to `develop` and the bot heads out of it), and u
 `promotion-branches`, `release-branches` and `release-author`.
 
 The two also run on the same events, so each finds the other's job still running. This action
-therefore ignores an unfinished `auto-approve` check (strspc-pr-review's job id), just as it ignores
-its own. A finished one, of either job, is ignored only when its event runs the default branch's copy
-of the workflow file, so not a `pull_request_review` run ([below](#the-sweep), APPROVE-002). A name alone proves nothing, so
-the check must also come from a GitHub Actions run of the `companion-workflow` file (default
-`.github/workflows/auto-approve.yml`) started by `pull_request_target`, `pull_request_review`,
-`check_run` or `workflow_run`. CI runs on `pull_request`, `push` or
-`merge_group`, so a CI job that happens to share the name is still waited for. Both actions' sweeps
-are ignored too ([below](#the-sweep)). The lookup needs
+therefore ignores an `auto-approve` check (strspc-pr-review's job id), as it ignores its own, but a
+name alone proves nothing: the check must come from a GitHub Actions run of the `companion-workflow`
+file (default `.github/workflows/auto-approve.yml`), and then it is ignored in two cases
+(APPROVE-002). At any status, when the run's event runs the default branch's copy of the file: a
+schedule, `check_run`, `workflow_run`, `pull_request_target`, or a dispatch of the default branch
+([below](#the-sweep)). And while unfinished, when `pull_request_review` started it. A dispatch of
+another branch counts. CI runs on `pull_request`, `push` or `merge_group`, so a CI job that happens
+to share the name is still waited for. The lookup needs
 `actions: read`; without it, the check counts as pending. strspc-pr-review must do the
 same for `strspc-pr-approval`, or its PRs stall on this job.
 

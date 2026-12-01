@@ -38,15 +38,18 @@ function makeRepo({
   associated = { cafe0001: [source(11)], [HEAD]: [source(12)] },
   reviews = { 11: [approval(11)], 12: [approval(12)] },
   truncated = [],
+  mergedBy = {},
 } = {}) {
   const calls = { listCommits: 0, sourceReviews: 0, compare: 0 };
   const github = {
     paginate: async (fn, params) => (await fn(params)).data,
     graphql: async (query, { number }) => {
       assert.match(query, /authorCanPushToRepository/);
+      assert.match(query, /mergedBy \{ login \}/);
       calls.sourceReviews += 1;
       const page = { nodes: reviews[number] || [], pageInfo: { hasNextPage: truncated.includes(number) } };
-      return { repository: { pullRequest: { reviews: page } } };
+      const merger = number in mergedBy ? mergedBy[number] : 'merger';
+      return { repository: { pullRequest: { mergedBy: merger && { login: merger }, reviews: page } } };
     },
     rest: {
       repos: {
@@ -108,8 +111,12 @@ test('defaultMatch: develop into main', () => {
   assert.deepEqual(promotion.defaultMatch({}), { head: 'develop', base: 'main' });
 });
 
-test('validateOptions: only an empty options block is accepted', () => {
+test('validateOptions: only trusted-mergers, as a non-empty list of logins', () => {
   assert.deepEqual(promotion.validateOptions({}), []);
+  assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': ['owner'] }), []);
+  for (const bad of [[], 'owner', [''], ['  '], [1], null]) {
+    assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': bad }), ['trusted-mergers must be a non-empty list of logins'], JSON.stringify(bad));
+  }
   assert.deepEqual(promotion.validateOptions({ provenance: false }), ['unknown option provenance']);
   assert.deepEqual(promotion.validateOptions({ a: 1, b: 2 }), ['unknown option a', 'unknown option b']);
 });
@@ -184,12 +191,12 @@ const provenance = (repo) => checkProvenance({
 });
 
 test('checkProvenance: every commit from an approved PR passes', async () => {
-  assert.deepEqual(await provenance(makeRepo()), { ok: true, commits: 2, prs: 2 });
+  assert.deepEqual(await provenance(makeRepo()), { ok: true, commits: 2, prs: 2, trusted: [] });
 });
 
 test('checkProvenance: two commits of one PR read its reviews once', async () => {
   const repo = makeRepo({ associated: { cafe0001: [source(11)], [HEAD]: [source(11)] } });
-  assert.deepEqual(await provenance(repo), { ok: true, commits: 2, prs: 1 });
+  assert.deepEqual(await provenance(repo), { ok: true, commits: 2, prs: 1, trusted: [] });
   assert.equal(repo.calls.sourceReviews, 1);
 });
 
@@ -338,4 +345,60 @@ test('evaluate: a failed read throws, so decide.js withdraws and reports it', as
     throw Object.assign(new Error('boom'), { status: 502 });
   };
   await assert.rejects(promotion.evaluate(makeCtx({ repo })), /boom/);
+});
+
+// -- trusted-mergers (0w3) ---------------------------------------------------
+
+const trustedProvenance = (repo, trustedMergers) => checkProvenance({
+  github: repo.github, owner: 'acme', repo: 'widgets', prNumber: 171, headRef: 'develop', headSha: HEAD, trustedMergers,
+});
+
+test('trusted-mergers: an unapproved PR merged by a listed account passes and is named', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'Owner' } });
+  assert.deepEqual(await trustedProvenance(repo, ['owner']), { ok: true, commits: 2, prs: 1, trusted: [12] });
+});
+
+test('trusted-mergers: an unapproved PR merged by anyone else still fails, naming the merger', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'github-actions' } });
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.equal(out.ok, false);
+  assert.match(out.reason, new RegExp(`commit ${HEAD} came from #12, which has no standing approval and was merged by github-actions, not a trusted merger$`));
+});
+
+test('trusted-mergers: an unknown merger does not match', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: null } });
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.match(out.reason, /merged by an unknown account, not a trusted merger$/);
+});
+
+test('trusted-mergers: a change request still has no standing approval, but the trusted merge stands in', async () => {
+  const repo = makeRepo({
+    reviews: { 11: [approval(11)], 12: [approval(12, { state: 'CHANGES_REQUESTED' })] }, mergedBy: { 12: 'owner' },
+  });
+  assert.deepEqual(await trustedProvenance(repo, ['owner']), { ok: true, commits: 2, prs: 1, trusted: [12] });
+});
+
+test('trusted-mergers: without the option the reason is unchanged', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'owner' } });
+  const out = await trustedProvenance(repo, []);
+  assert.match(out.reason, new RegExp(`came from #12, which has no standing approval$`));
+});
+
+test('evaluate: the summary names the PRs a trusted merger vouched for', async () => {
+  const repo = makeRepo({ reviews: { 11: [], 12: [] }, mergedBy: { 11: 'owner', 12: 'owner' } });
+  const out = await promotion.evaluate(makeCtx({ repo, options: { 'trusted-mergers': ['owner'] } }));
+  assert.deepEqual(out, {
+    ok: true,
+    summary: 'promotion (develop to main, 2 commit(s) from 0 approved PR(s), 2 merged unapproved by a trusted merger: #11, #12)',
+  });
+});
+
+test('evaluate: more than ten trusted PRs are counted, not all named', async () => {
+  const shas = Array.from({ length: 12 }, (_, i) => `c${String(i).padStart(7, '0')}`);
+  shas[11] = HEAD;
+  const associated = Object.fromEntries(shas.map((sha, i) => [sha, [source(100 + i)]]));
+  const mergedBy = Object.fromEntries(shas.map((_, i) => [100 + i, 'owner']));
+  const repo = makeRepo({ commits: shas.map((sha) => ({ sha })), associated, reviews: {}, mergedBy });
+  const out = await promotion.evaluate(makeCtx({ repo, options: { 'trusted-mergers': ['owner'] } }));
+  assert.match(out.summary, /12 merged unapproved by a trusted merger: #100, .*#109 and 2 more\)$/);
 });

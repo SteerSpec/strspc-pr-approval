@@ -6,9 +6,9 @@
     "description": "When the action may approve a pull request, and when it must refuse or take an approval back."
   },
   "rule_set": {
-    "version": "0.1.23",
-    "timestamp": "2026-12-01T19:20:18Z",
-    "hash": "blake3:06bd215d4687698c17aaab34a87cbe081a69c2f2c249fbfbb6f52dc3be13ad24"
+    "version": "0.1.24",
+    "timestamp": "2026-12-01T20:41:43Z",
+    "hash": "blake3:000dc4a1bac581757ff8125c92b0eb8b8e93fbc8e5fc10dbe36e019664e8693c"
   },
   "rules": [
     {
@@ -49,9 +49,9 @@
     },
     {
       "id": "APPROVE-005",
-      "revision": 0,
+      "revision": 1,
       "state": "D",
-      "body": "The action MUST approve a promotion pull request only when its head is in this repository and is the tip of the head branch, its title is of type chore and is not marked breaking, its checks pass, and every commit came from a merged pull request into the head branch that, at its merge, had an approval of its final head from a reviewer with push access and no outstanding request for changes.",
+      "body": "The action MUST approve a promotion pull request only when its head is in this repository and is the tip of the head branch, its title is of type chore and is not marked breaking, its checks pass, and every commit came from a merged pull request into the head branch that, at its merge, had an approval of its final head from a reviewer with push access and no outstanding request for changes, or that was merged by an account the policy names as a trusted merger.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-09",
       "supersedes": null

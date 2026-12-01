@@ -41,6 +41,7 @@ function promotionTitleBlocker(title) {
 const SOURCE_REVIEWS_QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
+      mergedBy { login }
       reviews(first: 100) {
         pageInfo { hasNextPage }
         nodes {
@@ -83,24 +84,37 @@ function hasStandingApproval(reviews, { headSha, mergedAt } = {}) {
   return standing.some((r) => r.authorCanPushToRepository && r.commit && r.commit.oid === headSha);
 }
 
-// More reviews than one page cannot be judged, so the PR reads as unapproved.
-async function sourceIsApproved({ github, owner, repo, source }) {
+// Whether the PR had a standing approval, and who merged it. More reviews than
+// one page cannot be judged, so the PR reads as unapproved.
+async function sourceVerdict({ github, owner, repo, source }) {
   const data = await github.graphql(SOURCE_REVIEWS_QUERY, { owner, repo, number: source.number });
-  const { nodes, pageInfo } = data.repository.pullRequest.reviews;
-  if (pageInfo.hasNextPage) return false;
-  return hasStandingApproval(nodes, {
+  const pull = data.repository.pullRequest;
+  const mergedBy = (pull.mergedBy && pull.mergedBy.login) || null;
+  const { nodes, pageInfo } = pull.reviews;
+  if (pageInfo.hasNextPage) return { approved: false, mergedBy };
+  const approved = hasStandingApproval(nodes, {
     headSha: source.head && source.head.sha, mergedAt: source.merged_at,
   });
+  return { approved, mergedBy };
 }
 
 // Proves every commit of the promotion reached headRef through a merged PR with
 // a standing approval. That is what stands in for a fresh review here, and it
 // is what catches a push that bypassed review. Returns at the first failure.
 //
+// trustedMergers (options.trusted-mergers) relaxes one thing: a PR without a
+// standing approval still counts when one of these accounts merged it. Only
+// an account that can bypass the head branch's review rule merges such a PR,
+// so the merge is that account's deliberate sign-off; the policy names whose
+// sign-off is accepted, and the summary names every PR that relied on it.
+// Measured 2026-12-01 over 8 SteerSpec repos: 336 of 968 develop PRs since
+// October had no standing approval, and the repo owner merged all but one.
+//
 // Back-merges need no exemption: replayed over 24 promotions across 6 repos
 // (2026-10-31), every commit had a merged PR, merge commits included. 17 pass;
 // the other 7 each hold a PR with no standing approval when it merged.
-async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha }) {
+async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha, trustedMergers = [] }) {
+  const trusted = new Set(trustedMergers.map((l) => String(l).toLowerCase()));
   const commits = await github.paginate(github.rest.pulls.listCommits, {
     owner, repo, pull_number: prNumber, per_page: 100,
   });
@@ -116,13 +130,14 @@ async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha
     return { ok: false, reason: `commit list does not include the evaluated head ${headSha.slice(0, 8)}` };
   }
 
-  const approved = new Map();
-  const isApproved = async (source) => {
-    if (!approved.has(source.number)) {
-      approved.set(source.number, await sourceIsApproved({ github, owner, repo, source }));
+  const verdicts = new Map();
+  const verdictOf = async (source) => {
+    if (!verdicts.has(source.number)) {
+      verdicts.set(source.number, await sourceVerdict({ github, owner, repo, source }));
     }
-    return approved.get(source.number);
+    return verdicts.get(source.number);
   };
+  const byTrusted = (v) => Boolean(v.mergedBy) && trusted.has(v.mergedBy.toLowerCase());
 
   for (const { sha } of commits) {
     const short = sha.slice(0, 8);
@@ -136,15 +151,18 @@ async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha
     // Every one, not any: a stacked PR's approval covers its own diff, not the
     // commits it inherited from an unapproved PR merged before it.
     for (const p of merged) {
-      if (!(await isApproved(p))) {
-        return { ok: false, reason: `commit ${short} came from #${p.number}, which has no standing approval` };
-      }
+      const v = await verdictOf(p);
+      if (v.approved || byTrusted(v)) continue;
+      const by = trusted.size ? ` and was merged by ${v.mergedBy || 'an unknown account'}, not a trusted merger` : '';
+      return { ok: false, reason: `commit ${short} came from #${p.number}, which has no standing approval${by}` };
     }
   }
+  const all = [...verdicts.entries()];
   return {
     ok: true,
     commits: commits.length,
-    prs: [...approved.values()].filter(Boolean).length,
+    prs: all.filter(([, v]) => v.approved).length,
+    trusted: all.filter(([, v]) => !v.approved).map(([n]) => n).sort((a, b) => a - b),
   };
 }
 
@@ -152,10 +170,32 @@ function defaultMatch() {
   return { head: 'develop', base: 'main' };
 }
 
-// No options yet. Anything set is refused rather than ignored, so a policy that
-// believes it configured something cannot pass silently.
+// options:
+//   trusted-mergers  (optional) logins whose merge of a develop PR stands in
+//                    for its approval (see checkProvenance). A non-empty list.
+// Anything else is refused rather than ignored, so a policy that believes it
+// configured something cannot pass silently.
+const OPTION_KEYS = ['trusted-mergers'];
 function validateOptions(options) {
-  return Object.keys(options || {}).map((k) => `unknown option ${k}`);
+  const opts = options || {};
+  const errors = Object.keys(opts).filter((k) => !OPTION_KEYS.includes(k)).map((k) => `unknown option ${k}`);
+  if ('trusted-mergers' in opts) {
+    const list = opts['trusted-mergers'];
+    if (!Array.isArray(list) || list.length === 0 || !list.every((l) => typeof l === 'string' && l.trim() !== '')) {
+      errors.push('trusted-mergers must be a non-empty list of logins');
+    }
+  }
+  return errors;
+}
+
+// The PRs that relied on a trusted merger, named in the summary (and so in the
+// review body). Capped so the body stays readable.
+const MAX_NAMED_PRS = 10;
+function trustedNote(numbers) {
+  if (!numbers.length) return '';
+  const named = numbers.slice(0, MAX_NAMED_PRS).map((n) => `#${n}`).join(', ');
+  const more = numbers.length > MAX_NAMED_PRS ? ` and ${numbers.length - MAX_NAMED_PRS} more` : '';
+  return `, ${numbers.length} merged unapproved by a trusted merger: ${named}${more}`;
 }
 
 // The title first: it costs no API call. Provenance reads every commit of the
@@ -167,13 +207,15 @@ async function evaluate(ctx) {
   if (blocker) return { ok: false, reason: blocker };
   const head = pr.head.ref;
   const base = pr.base.ref;
+  const options = ctx.options || {};
   const proof = await checkProvenance({
     github, owner, repo, prNumber: pr.number, headRef: head, headSha: pr.head.sha,
+    trustedMergers: options['trusted-mergers'] || [],
   });
   if (!proof.ok) return { ok: false, reason: proof.reason };
   return {
     ok: true,
-    summary: `promotion (${head} to ${base}, ${proof.commits} commit(s) from ${proof.prs} approved PR(s))`,
+    summary: `promotion (${head} to ${base}, ${proof.commits} commit(s) from ${proof.prs} approved PR(s)${trustedNote(proof.trusted)})`,
   };
 }
 

@@ -118,9 +118,9 @@ test('defaultMatch: develop into main', () => {
 
 test('validateOptions: only trusted-mergers, as a non-empty list of logins', () => {
   assert.deepEqual(promotion.validateOptions({}), []);
-  assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': ['owner'] }), []);
-  for (const bad of [[], 'owner', [''], ['  '], [' owner '], [1], null]) {
-    assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': bad }), ['trusted-mergers must be a non-empty list of logins, without spaces'], JSON.stringify(bad));
+  assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': ['owner', 'Some-One2', 'steerspec-sync[bot]'] }), []);
+  for (const bad of [[], 'owner', [''], ['  '], [' owner '], ['owner name'], ['-owner'], ['a'.repeat(40)], [1], null]) {
+    assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': bad }), ['trusted-mergers must be a non-empty list of GitHub logins'], JSON.stringify(bad));
   }
   assert.deepEqual(promotion.validateOptions({ provenance: false }), ['unknown option provenance']);
   assert.deepEqual(promotion.validateOptions({ a: 1, b: 2 }), ['unknown option a', 'unknown option b']);
@@ -431,4 +431,13 @@ test('evaluate: more than ten trusted PRs are counted, not all named', async () 
   const repo = makeRepo({ commits: shas.map((sha) => ({ sha })), associated, reviews: {}, mergedBy });
   const out = await promotion.evaluate(makeCtx({ repo, options: { 'trusted-mergers': ['owner'] } }));
   assert.match(out.summary, /12 merged unapproved by a trusted merger: #100, .*#109 and 2 more\)$/);
+});
+
+test('trusted-mergers: a source PR with no head on record gets no credit', async () => {
+  const repo = makeRepo({
+    associated: { cafe0001: [source(11)], [HEAD]: [source(12, { head: null })] },
+    reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'owner' },
+  });
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.match(out.reason, /came from #12, which has no standing approval and has no head commit on record, so what was merged cannot be told$/);
 });

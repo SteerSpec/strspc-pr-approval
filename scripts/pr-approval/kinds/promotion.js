@@ -106,10 +106,9 @@ async function sourceVerdict({ github, owner, repo, source }) {
   const autoMerge = !(pull.autoMerge && pull.autoMerge.filteredCount === 0);
   const { nodes, pageInfo } = pull.reviews;
   if (pageInfo.hasNextPage) return { approved: false, unjudged: true, mergedBy, autoMerge };
-  const { approved, changesRequested } = reviewStanding(nodes, {
-    headSha: source.head && source.head.sha, mergedAt: source.merged_at,
-  });
-  return { approved, changesRequested, mergedBy, autoMerge };
+  const headSha = source.head && source.head.sha;
+  const { approved, changesRequested } = reviewStanding(nodes, { headSha, mergedAt: source.merged_at });
+  return { approved, changesRequested, mergedBy, autoMerge, headKnown: Boolean(headSha) };
 }
 
 // Proves every commit of the promotion reached headRef through a merged PR with
@@ -161,6 +160,7 @@ async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha
   const notSignedOff = (v) => {
     if (!byTrusted(v)) return `was merged by ${v.mergedBy || 'an unknown account'}, not a trusted merger`;
     if (v.unjudged) return 'has more reviews than one page, so whether changes were requested cannot be told';
+    if (!v.headKnown) return 'has no head commit on record, so what was merged cannot be told';
     if (v.changesRequested) return `still had a change request when ${v.mergedBy} merged it`;
     if (v.autoMerge) return 'went through auto-merge or a merge queue, which signs off no particular head';
     return null;
@@ -207,15 +207,17 @@ function defaultMatch() {
 // Anything else is refused rather than ignored, so a policy that believes it
 // configured something cannot pass silently.
 const OPTION_KEYS = ['trusted-mergers'];
+const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
 function validateOptions(options) {
   const opts = options || {};
   const errors = Object.keys(opts).filter((k) => !OPTION_KEYS.includes(k)).map((k) => `unknown option ${k}`);
   if ('trusted-mergers' in opts) {
     const list = opts['trusted-mergers'];
-    // A padded login would validate and then never match, so it is refused.
-    const isLogin = (l) => typeof l === 'string' && l !== '' && l === l.trim();
+    // Something that is not a login would validate and then never match, so
+    // it is refused: a user's login, or an app's with its [bot] suffix.
+    const isLogin = (l) => typeof l === 'string' && LOGIN_RE.test(l);
     if (!Array.isArray(list) || list.length === 0 || !list.every(isLogin)) {
-      errors.push('trusted-mergers must be a non-empty list of logins, without spaces');
+      errors.push('trusted-mergers must be a non-empty list of GitHub logins');
     }
   }
   return errors;

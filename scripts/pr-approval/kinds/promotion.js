@@ -42,7 +42,7 @@ const SOURCE_REVIEWS_QUERY = `query ($owner: String!, $repo: String!, $number: I
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       mergedBy { login }
-      autoMerge: timelineItems(itemTypes: [
+      autoMerge: timelineItems(first: 1, itemTypes: [
         AUTO_MERGE_ENABLED_EVENT, AUTO_SQUASH_ENABLED_EVENT, AUTO_REBASE_ENABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT
       ]) { filteredCount }
       reviews(first: 100) {

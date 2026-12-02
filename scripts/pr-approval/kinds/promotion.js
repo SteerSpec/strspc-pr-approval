@@ -98,7 +98,8 @@ function reviewStanding(reviews, { headSha, mergedAt, dismissals } = {}) {
     } else if (!dismissals) {
       events.push({ at: r.submittedAt, r, dismiss: true });
     } else if (!dismissals.has(r.id)) {
-      unjudged = true;
+      // Submitted after the merge, it cannot have stood at it.
+      if (Date.parse(r.submittedAt) < Date.parse(mergedAt)) unjudged = true;
     } else {
       const d = dismissals.get(r.id);
       events.push({ at: r.submittedAt, r, state: d.previousReviewState });

@@ -516,3 +516,9 @@ test('dismissals past one page, or missing, cannot be judged', async () => {
   };
   assert.match((await trustedProvenance(repo, ['owner'])).reason, /cannot all be read/);
 });
+
+test('a dismissed review submitted after the merge needs no dismissal on record', async () => {
+  const late = dismissedReview(12, 'late', { author: { login: 'other' }, submittedAt: '2026-10-02T00:00:00Z' });
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [approval(12), late] } });
+  assert.deepEqual(await provenance(repo), { ok: true, commits: 2, prs: 2, trusted: [] });
+});

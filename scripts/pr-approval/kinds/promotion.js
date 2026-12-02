@@ -92,7 +92,6 @@ function reviewStanding(reviews, { headSha, mergedAt, dismissals } = {}) {
   const events = [];
   let unjudged = false;
   for (const r of reviews) {
-    if (!r.author) continue;
     if (r.state !== 'DISMISSED') {
       events.push({ at: r.submittedAt, r, state: r.state });
     } else if (!dismissals) {
@@ -113,8 +112,11 @@ function reviewStanding(reviews, { headSha, mergedAt, dismissals } = {}) {
   const ordered = events
     .filter((e) => Date.parse(e.at) < Date.parse(mergedAt))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  // A deleted account's review has no author: it is its own reviewer, so its
+  // change request still counts, and its approval never does (no push access).
+  const reviewer = (r) => (r.author ? r.author.login : `(deleted) ${r.id}`);
   for (const e of ordered) {
-    const login = e.r.author.login;
+    const login = reviewer(e.r);
     if (e.dismiss) {
       const current = latest.get(login);
       if (!dismissals || (current && current.id === e.r.id)) latest.delete(login);
@@ -125,7 +127,7 @@ function reviewStanding(reviews, { headSha, mergedAt, dismissals } = {}) {
   const standing = [...latest.values()];
   const changesRequested = standing.some((r) => r.state === 'CHANGES_REQUESTED');
   const approved = Boolean(headSha) && !changesRequested && !unjudged
-    && standing.some((r) => r.authorCanPushToRepository && r.commit && r.commit.oid === headSha);
+    && standing.some((r) => r.author && r.authorCanPushToRepository && r.commit && r.commit.oid === headSha);
   return { approved, changesRequested, unjudged };
 }
 

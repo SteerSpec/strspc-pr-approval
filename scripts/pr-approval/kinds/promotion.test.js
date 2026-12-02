@@ -522,3 +522,12 @@ test('a dismissed review submitted after the merge needs no dismissal on record'
   const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [approval(12), late] } });
   assert.deepEqual(await provenance(repo), { ok: true, commits: 2, prs: 2, trusted: [] });
 });
+
+test('a change request from a deleted account still stands; its approval never counts', async () => {
+  const ghostCr = approval(12, { id: 'g1', author: null, state: 'CHANGES_REQUESTED' });
+  const cr = makeRepo({ reviews: { 11: [approval(11)], 12: [ghostCr] }, mergedBy: { 12: 'owner' } });
+  assert.match((await trustedProvenance(cr, ['owner'])).reason, /still had a change request when owner merged it$/);
+  const ghostApproval = approval(12, { id: 'g2', author: null });
+  const ap = makeRepo({ reviews: { 11: [approval(11)], 12: [ghostApproval] } });
+  assert.match((await provenance(ap)).reason, /came from #12, which has no standing approval$/);
+});

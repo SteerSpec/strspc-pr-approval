@@ -45,9 +45,14 @@ const SOURCE_REVIEWS_QUERY = `query ($owner: String!, $repo: String!, $number: I
       autoMerge: timelineItems(first: 1, itemTypes: [
         AUTO_MERGE_ENABLED_EVENT, AUTO_SQUASH_ENABLED_EVENT, AUTO_REBASE_ENABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT
       ]) { filteredCount }
+      dismissals: timelineItems(first: 100, itemTypes: [REVIEW_DISMISSED_EVENT]) {
+        pageInfo { hasNextPage }
+        nodes { ... on ReviewDismissedEvent { createdAt previousReviewState review { id } } }
+      }
       reviews(first: 100) {
         pageInfo { hasNextPage }
         nodes {
+          id
           state
           submittedAt
           authorCanPushToRepository
@@ -76,22 +81,51 @@ function hasStandingApproval(reviews, { headSha, mergedAt } = {}) {
 
 // The reviews as they stood at the merge: an approval of the merged head, and
 // whether anyone's latest decisive review still requested changes.
-function reviewStanding(reviews, { headSha, mergedAt } = {}) {
+//
+// A dismissed review reads DISMISSED today, whenever it was dismissed. With
+// `dismissals` (review id -> its ReviewDismissedEvent) it is replayed as what
+// it was, at its submission, and dropped at its dismissal; so a change request
+// dismissed after the merge still stood at the merge. A dismissed review with
+// no event on record cannot be placed, and the result is `unjudged`. Without
+// `dismissals` a dismissal is taken to be at the review's own submission.
+function reviewStanding(reviews, { headSha, mergedAt, dismissals } = {}) {
+  const events = [];
+  let unjudged = false;
+  for (const r of reviews) {
+    if (!r.author) continue;
+    if (r.state !== 'DISMISSED') {
+      events.push({ at: r.submittedAt, r, state: r.state });
+    } else if (!dismissals) {
+      events.push({ at: r.submittedAt, r, dismiss: true });
+    } else if (!dismissals.has(r.id)) {
+      unjudged = true;
+    } else {
+      const d = dismissals.get(r.id);
+      events.push({ at: r.submittedAt, r, state: d.previousReviewState });
+      events.push({ at: d.createdAt, r, dismiss: true });
+    }
+  }
   const latest = new Map();
   // Strictly before: timestamps have one-second precision, so a tie cannot be
-  // shown to precede the merge.
-  const ordered = reviews
-    .filter((r) => r.author && Date.parse(r.submittedAt) < Date.parse(mergedAt))
-    .sort((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt));
-  for (const r of ordered) {
-    if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED') latest.set(r.author.login, r);
-    if (r.state === 'DISMISSED') latest.delete(r.author.login);
+  // shown to precede the merge. A stable sort keeps a review before its own
+  // dismissal when both share a second.
+  const ordered = events
+    .filter((e) => Date.parse(e.at) < Date.parse(mergedAt))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  for (const e of ordered) {
+    const login = e.r.author.login;
+    if (e.dismiss) {
+      const current = latest.get(login);
+      if (!dismissals || (current && current.id === e.r.id)) latest.delete(login);
+    } else if (e.state === 'APPROVED' || e.state === 'CHANGES_REQUESTED') {
+      latest.set(login, { ...e.r, state: e.state });
+    }
   }
   const standing = [...latest.values()];
   const changesRequested = standing.some((r) => r.state === 'CHANGES_REQUESTED');
-  const approved = Boolean(headSha) && !changesRequested
+  const approved = Boolean(headSha) && !changesRequested && !unjudged
     && standing.some((r) => r.authorCanPushToRepository && r.commit && r.commit.oid === headSha);
-  return { approved, changesRequested };
+  return { approved, changesRequested, unjudged };
 }
 
 // Whether the PR had a standing approval, and whether a trusted merger's merge
@@ -105,10 +139,18 @@ async function sourceVerdict({ github, owner, repo, source }) {
   // filteredCount, not totalCount: totalCount counts the whole timeline.
   const autoMerge = !(pull.autoMerge && pull.autoMerge.filteredCount === 0);
   const { nodes, pageInfo } = pull.reviews;
-  if (pageInfo.hasNextPage) return { approved: false, unjudged: true, mergedBy, autoMerge };
+  const dismissed = pull.dismissals || { nodes: [], pageInfo: { hasNextPage: true } };
+  if (pageInfo.hasNextPage || dismissed.pageInfo.hasNextPage) {
+    return { approved: false, unjudged: true, mergedBy, autoMerge };
+  }
+  const dismissals = new Map(dismissed.nodes
+    .filter((d) => d && d.review && d.review.id)
+    .map((d) => [d.review.id, d]));
   const headSha = source.head && source.head.sha;
-  const { approved, changesRequested } = reviewStanding(nodes, { headSha, mergedAt: source.merged_at });
-  return { approved, changesRequested, mergedBy, autoMerge, headKnown: Boolean(headSha) };
+  const { approved, changesRequested, unjudged } = reviewStanding(nodes, {
+    headSha, mergedAt: source.merged_at, dismissals,
+  });
+  return { approved, changesRequested, unjudged, mergedBy, autoMerge, headKnown: Boolean(headSha) };
 }
 
 // Proves every commit of the promotion reached headRef through a merged PR with
@@ -159,7 +201,7 @@ async function checkProvenance({ github, owner, repo, prNumber, headRef, headSha
   // Why a trusted merger's merge does not stand in, or null when it does.
   const notSignedOff = (v) => {
     if (!byTrusted(v)) return `was merged by ${v.mergedBy || 'an unknown account'}, not a trusted merger`;
-    if (v.unjudged) return 'has more reviews than one page, so whether changes were requested cannot be told';
+    if (v.unjudged) return 'has reviews or dismissals that cannot all be read, so whether changes were requested cannot be told';
     if (!v.headKnown) return 'has no head commit on record, so what was merged cannot be told';
     if (v.changesRequested) return `still had a change request when ${v.mergedBy} merged it`;
     if (v.autoMerge) return 'went through auto-merge or a merge queue, which signs off no particular head';
@@ -207,7 +249,8 @@ function defaultMatch() {
 // Anything else is refused rather than ignored, so a policy that believes it
 // configured something cannot pass silently.
 const OPTION_KEYS = ['trusted-mergers'];
-const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
+// GitHub's shape: alphanumerics, single hyphens only between them, at most 39.
+const LOGIN_RE = /^(?=[A-Za-z0-9-]{1,39}(?:\[bot\])?$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\[bot\])?$/;
 function validateOptions(options) {
   const opts = options || {};
   const errors = Object.keys(opts).filter((k) => !OPTION_KEYS.includes(k)).map((k) => `unknown option ${k}`);

@@ -23,6 +23,7 @@ const source = (number, overrides = {}) => ({
 });
 // A source PR's review, in the shape SOURCE_REVIEWS_QUERY returns.
 const approval = (number, overrides = {}) => ({
+  id: `r${number}`,
   state: 'APPROVED',
   submittedAt: '2026-10-01T10:00:00Z',
   authorCanPushToRepository: true,
@@ -40,6 +41,7 @@ function makeRepo({
   truncated = [],
   mergedBy = {},
   autoMerged = [],
+  dismissals = {},
 } = {}) {
   const calls = { listCommits: 0, sourceReviews: 0, compare: 0 };
   const github = {
@@ -54,7 +56,10 @@ function makeRepo({
       const page = { nodes: reviews[number] || [], pageInfo: { hasNextPage: truncated.includes(number) } };
       const merger = number in mergedBy ? mergedBy[number] : 'merger';
       const autoMerge = { totalCount: 15, filteredCount: autoMerged.includes(number) ? 1 : 0 };
-      return { repository: { pullRequest: { mergedBy: merger && { login: merger }, autoMerge, reviews: page } } };
+      const dismissed = { nodes: dismissals[number] || [], pageInfo: { hasNextPage: false } };
+      return {
+        repository: { pullRequest: { mergedBy: merger && { login: merger }, autoMerge, dismissals: dismissed, reviews: page } },
+      };
     },
     rest: {
       repos: {
@@ -119,7 +124,8 @@ test('defaultMatch: develop into main', () => {
 test('validateOptions: only trusted-mergers, as a non-empty list of logins', () => {
   assert.deepEqual(promotion.validateOptions({}), []);
   assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': ['owner', 'Some-One2', 'steerspec-sync[bot]'] }), []);
-  for (const bad of [[], 'owner', [''], ['  '], [' owner '], ['owner name'], ['-owner'], ['a'.repeat(40)], [1], null]) {
+  assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': ['a'.repeat(39), 'a-b-c'] }), []);
+  for (const bad of [[], 'owner', [''], ['  '], [' owner '], ['owner name'], ['-owner'], ['owner-'], ['foo--bar'], ['a'.repeat(40)], [1], null]) {
     assert.deepEqual(promotion.validateOptions({ 'trusted-mergers': bad }), ['trusted-mergers must be a non-empty list of GitHub logins'], JSON.stringify(bad));
   }
   assert.deepEqual(promotion.validateOptions({ provenance: false }), ['unknown option provenance']);
@@ -405,7 +411,7 @@ test('trusted-mergers: a missing auto-merge count is not proof that auto-merge w
 test('trusted-mergers: more reviews than one page cannot be judged, so a trusted merge does not stand in', async () => {
   const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [] }, mergedBy: { 12: 'owner' }, truncated: [12] });
   const out = await trustedProvenance(repo, ['owner']);
-  assert.match(out.reason, /more reviews than one page, so whether changes were requested cannot be told$/);
+  assert.match(out.reason, /reviews or dismissals that cannot all be read, so whether changes were requested cannot be told$/);
 });
 
 test('trusted-mergers: without the option the reason is unchanged', async () => {
@@ -440,4 +446,73 @@ test('trusted-mergers: a source PR with no head on record gets no credit', async
   });
   const out = await trustedProvenance(repo, ['owner']);
   assert.match(out.reason, /came from #12, which has no standing approval and has no head commit on record, so what was merged cannot be told$/);
+});
+
+// -- dismissals, replayed at their time ------------------------------------
+
+const dismissedReview = (number, id, overrides = {}) => approval(number, { id, state: 'DISMISSED', ...overrides });
+const dismissal = (id, createdAt, previousReviewState) => ({ createdAt, previousReviewState, review: { id } });
+
+test('a change request dismissed after the merge still stood at the merge', async () => {
+  const repo = makeRepo({
+    reviews: { 11: [approval(11)], 12: [dismissedReview(12, 'cr', { author: { login: 'other' } })] },
+    dismissals: { 12: [dismissal('cr', '2026-10-02T00:00:00Z', 'CHANGES_REQUESTED')] },
+    mergedBy: { 12: 'owner' },
+  });
+  const out = await trustedProvenance(repo, ['owner']);
+  assert.match(out.reason, /came from #12, which has no standing approval and still had a change request when owner merged it$/);
+});
+
+test('a change request dismissed before the merge no longer stands', async () => {
+  const repo = makeRepo({
+    reviews: { 11: [approval(11)], 12: [dismissedReview(12, 'cr', { author: { login: 'other' } })] },
+    dismissals: { 12: [dismissal('cr', '2026-10-01T10:30:00Z', 'CHANGES_REQUESTED')] },
+    mergedBy: { 12: 'owner' },
+  });
+  assert.deepEqual(await trustedProvenance(repo, ['owner']), { ok: true, commits: 2, prs: 1, trusted: [12] });
+});
+
+test('an approval dismissed after the merge stood at the merge', async () => {
+  const repo = makeRepo({
+    reviews: { 11: [approval(11)], 12: [dismissedReview(12, 'ap')] },
+    dismissals: { 12: [dismissal('ap', '2026-10-02T00:00:00Z', 'APPROVED')] },
+  });
+  assert.deepEqual(await provenance(repo), { ok: true, commits: 2, prs: 2, trusted: [] });
+});
+
+test('an approval dismissed before the merge does not count', async () => {
+  const repo = makeRepo({
+    reviews: { 11: [approval(11)], 12: [dismissedReview(12, 'ap')] },
+    dismissals: { 12: [dismissal('ap', '2026-10-01T10:30:00Z', 'APPROVED')] },
+  });
+  assert.match((await provenance(repo)).reason, /came from #12, which has no standing approval$/);
+});
+
+test('a dismissal of an older review does not drop the reviewer\'s later one', async () => {
+  const later = approval(12, { id: 'new', submittedAt: '2026-10-01T10:40:00Z' });
+  const repo = makeRepo({
+    reviews: { 11: [approval(11)], 12: [dismissedReview(12, 'old'), later] },
+    dismissals: { 12: [dismissal('old', '2026-10-01T10:50:00Z', 'APPROVED')] },
+  });
+  assert.deepEqual(await provenance(repo), { ok: true, commits: 2, prs: 2, trusted: [] });
+});
+
+test('a dismissed review with no dismissal on record cannot be judged', async () => {
+  const repo = makeRepo({
+    reviews: { 11: [approval(11)], 12: [approval(12), dismissedReview(12, 'lost', { author: { login: 'other' } })] },
+    mergedBy: { 12: 'owner' },
+  });
+  assert.match((await provenance(repo)).reason, /came from #12, which has no standing approval$/);
+  assert.match((await trustedProvenance(repo, ['owner'])).reason, /cannot all be read/);
+});
+
+test('dismissals past one page, or missing, cannot be judged', async () => {
+  const repo = makeRepo({ reviews: { 11: [approval(11)], 12: [approval(12)] }, mergedBy: { 12: 'owner' } });
+  const graphql = repo.github.graphql;
+  repo.github.graphql = async (...a) => {
+    const out = await graphql(...a);
+    if (a[1].number === 12) delete out.repository.pullRequest.dismissals;
+    return out;
+  };
+  assert.match((await trustedProvenance(repo, ['owner'])).reason, /cannot all be read/);
 });

@@ -18,8 +18,8 @@ name: E2E
 # On a promotion (develop -> main in this repo) it is the gate on a release
 # (E2E-005), once the e2e check is required on main. pull_request_target, not
 # pull_request, so the e2e-sandbox environment, which admits only the default
-# branch, sees the default branch as the ref. Every push to the promotion waits
-# for the environment's reviewer again. The caller hears of no run of this
+# branch, sees the default branch as the ref. The environment has no required
+# reviewer, so every push to the promotion runs the suite again. The caller hears of no run of this
 # workflow (a pull_request_target run lists no PR), so after it passes, the
 # hourly sweep approves the promotion.
 #
@@ -62,8 +62,7 @@ jobs:
         github.event.pull_request.head.ref == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # Admits only the default branch and has a required reviewer, so every run
-    # also needs the owner's go-ahead.
+    # Admits only the default branch, so a run of any other ref is refused.
     environment: e2e-sandbox
     steps:
       # The default branch, never the PR's head: this checkout holds the harness.

@@ -11,11 +11,15 @@ version: 1
 # Relative, so the realm is read at the same tag as this file.
 realm: ../rules
 policies:
-  # develop -> main, every commit from an approved PR.
+  # develop -> main, every commit from an approved PR, or from one the owner
+  # merged without an approval (the org's develop PRs are Copilot-reviewed and
+  # merged by pleberre through the ruleset bypass). Needs v1.3.0 or later.
   - id: promotion
     kind: promotion
     rules: [APPROVE-005]
     match: { head: develop, base: main }
+    options:
+      trusted-mergers: [pleberre]
 
   # release-please PR into main, nothing visible left unpromoted on develop.
   # A repository without a develop branch overrides this without `source`.

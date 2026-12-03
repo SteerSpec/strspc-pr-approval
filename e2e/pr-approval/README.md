@@ -69,17 +69,19 @@ E2E_EXPECT_SHA="$(git rev-parse HEAD)" e2e/pr-approval/run.sh            # every
 e2e/pr-approval/run.sh promotion-approved promotion-unapproved           # some
 ```
 
-Or run the **E2E** workflow from the Actions tab, on the default branch, with the SHA to test (empty
+Or run the **E2E (dispatch)** workflow from the Actions tab, on the default branch, with the SHA to test (empty
 for the default branch's tip). The harness always runs the default branch's copy, because it holds
 the enterprise owner's token; only the action under test comes from the SHA, and it runs in the
 sandbox with the sandbox's secrets. To test a branch's scenario changes, run `run.sh` locally.
 
 The workflow also runs on every promotion (`develop` → `main` in this repo) and tests its head: its
-`e2e` check, once required on `main`, keeps a release from shipping what the suite has not passed
-(E2E-005). A dispatch reports as `e2e (dispatch)`, so it never stands in for that check. It runs on
+`e2e` check, required on `main`, keeps a release from shipping what the suite has not passed
+(E2E-005). A release PR skips it, which passes. A dispatch runs from `e2e-dispatch.yml` and reports
+as `e2e (dispatch)`, so it never stands in for that check. The promotion run is on
 `pull_request_target`, so the workflow and the harness are still the default branch's, and the
-`e2e-sandbox` environment, which admits only the default branch, starts it without a reviewer. The caller is not re-triggered when it ends: the
-hourly sweep approves the promotion after it passes. A run cancelled while it waited for the sandbox
+`e2e-sandbox` environment, which admits only the default branch, starts it without a reviewer. The
+caller is not re-triggered when it ends: the hourly sweep approves the promotion after it passes. A
+run cancelled while it waited for the sandbox
 leaves the check cancelled; re-run it.
 
 Each scenario starts from `sandbox.sh reset`: no harness PRs open, `develop` back on `main`, dry-run

@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.2.0...v1.3.0) (2026-12-03)
+
+
+### Features
+
+* **promotion:** accept a trusted merger's merge in place of an approval ([#40](https://github.com/SteerSpec/strspc-pr-approval/issues/40)) ([2e9c009](https://github.com/SteerSpec/strspc-pr-approval/commit/2e9c00913e19a0111ef80f60c601520067d179bf))
+
+
+### Bug Fixes
+
+* **checks:** ignore this job's runs from the default branch's workflow copy ([#39](https://github.com/SteerSpec/strspc-pr-approval/issues/39)) ([69c201d](https://github.com/SteerSpec/strspc-pr-approval/commit/69c201d7d347618150b7d4399582fbbc9ce3ae56))
+
 ## [1.2.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.1.0...v1.2.0) (2026-11-26)
 
 

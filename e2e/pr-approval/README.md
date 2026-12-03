@@ -76,7 +76,8 @@ sandbox with the sandbox's secrets. To test a branch's scenario changes, run `ru
 
 The workflow also runs on every promotion (`develop` → `main` in this repo) and tests its head: its
 `e2e` check, once required on `main`, keeps a release from shipping what the suite has not passed
-(E2E-005). A dispatch reports as `e2e (dispatch)`, so it never stands in for that check. It runs on
+(E2E-005). A dispatch runs from `e2e-dispatch.yml` and reports as `e2e (dispatch)`, so it never stands in for
+that check. It runs on
 `pull_request_target`, so the workflow and the harness are still the default branch's, and the
 `e2e-sandbox` environment, which admits only the default branch, starts it without a reviewer. The caller is not re-triggered when it ends: the
 hourly sweep approves the promotion after it passes. A run cancelled while it waited for the sandbox

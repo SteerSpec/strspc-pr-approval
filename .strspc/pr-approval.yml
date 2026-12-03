@@ -9,8 +9,16 @@
 version: 1
 realm: ../rules
 extends:
-  - github://SteerSpec/strspc-pr-approval@v1.2.0/presets/steerspec.yml
+  - github://SteerSpec/strspc-pr-approval@v1.3.0/presets/steerspec.yml
 policies:
+  # The preset at v1.3.0 predates its trusted-mergers line; drop this override
+  # once the extends tag above carries it.
+  - id: promotion
+    kind: promotion
+    rules: [APPROVE-005]
+    match: { head: develop, base: main }
+    options:
+      trusted-mergers: [pleberre]
   - id: release
     kind: release
     rules: [APPROVE-006, MERGE-001]

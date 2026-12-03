@@ -56,7 +56,8 @@ jobs:
   # the refs API can point a tag at an existing commit.
   major-tag:
     needs: release-please
-    if: ${{ !cancelled() && (needs.release-please.result == 'success' || needs.release-please.result == 'skipped') }}
+    # Also after a failed release-please: a stale tag is repaired either way.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Point the major tag at the latest release
@@ -67,7 +68,7 @@ jobs:
           retry() {
             for attempt in 1 2 3; do
               "$@" && return 0
-              echo "::warning::attempt $attempt failed: $*"
+              echo "::warning::attempt $attempt failed: $*" >&2
               sleep $((attempt * 5))
             done
             return 1
@@ -81,7 +82,14 @@ jobs:
           major="${tag%%.*}"
           # commits/<ref> peels an annotated tag to its commit.
           sha=$(retry gh api "repos/$REPO/commits/$tag" --jq .sha)
-          current=$(gh api "repos/$REPO/commits/$major" --jq .sha 2>/dev/null || true)
+          # matching-refs answers 200 with an empty list when the tag is absent,
+          # so a failed lookup is retried, never mistaken for a missing tag.
+          exists=$(retry gh api "repos/$REPO/git/matching-refs/tags/$major" \
+            --jq "map(select(.ref == \"refs/tags/$major\")) | length")
+          current=""
+          if [[ "$exists" != 0 ]]; then
+            current=$(retry gh api "repos/$REPO/commits/$major" --jq .sha)
+          fi
           if [[ "$current" == "$sha" ]]; then
             echo "$major already at $tag ($sha)"
             exit 0

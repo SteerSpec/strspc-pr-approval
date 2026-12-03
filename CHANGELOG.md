@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.3.0...v1.4.0) (2026-12-03)
+
+
+### Features
+
+* **preset:** trust pleberre's merges on promotions ([#45](https://github.com/SteerSpec/strspc-pr-approval/issues/45)) ([0f2d535](https://github.com/SteerSpec/strspc-pr-approval/commit/0f2d53581be65f028e3071fe73beb27a92582a7b))
+
 ## [1.3.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.2.0...v1.3.0) (2026-12-03)
 
 

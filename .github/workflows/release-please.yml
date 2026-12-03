@@ -103,12 +103,16 @@ jobs:
             echo "$major already at $tag ($sha)"
             exit 0
           fi
+          # A move can land with its response lost (v1.4.0: a response that did
+          # not parse), and a retried POST then fails on the ref it created. So
+          # a failed move is not the verdict: the read-back below is.
           if [[ -n "$current" ]]; then
-            retry gh api -X PATCH "repos/$REPO/git/refs/tags/$major" -f sha="$sha" -F force=true >/dev/null
+            retry gh api -X PATCH "repos/$REPO/git/refs/tags/$major" -f sha="$sha" -F force=true >/dev/null ||
+              echo "::warning::moving $major reported a failure; checking where it points" >&2
           else
-            retry gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$major" -f sha="$sha" >/dev/null
+            retry gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$major" -f sha="$sha" >/dev/null ||
+              echo "::warning::creating $major reported a failure; checking where it points" >&2
           fi
-          # Read it back: the v1.4.0 failure was a response that did not parse.
           moved=$(retry gh api "repos/$REPO/commits/$major" --jq .sha)
           if [[ "$moved" != "$sha" ]]; then
             echo "::error::$major is at $moved, expected $sha ($tag)"

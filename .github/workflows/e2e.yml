@@ -7,12 +7,12 @@ name: E2E
 #
 # Two kinds of code, kept apart:
 #   - the harness (e2e/pr-approval/*.sh) holds E2E_ADMIN_TOKEN, the enterprise
-#     owner's token. It always comes from the default branch (E2E-003): a
+#     owner's token. It always comes from the default branch (E2E-003):
 #     pull_request_target runs the default branch's workflow with the default
 #     branch checked out, never the PR's (a dispatch: e2e-dispatch.yml).
-#   - the action under test (the PR's head) runs IN the
-#     sandbox, through its caller, with the sandbox's own secrets
-#     (BOT_TOKEN_SANDBOX, the steerspec-sync-testbed App), never this token.
+#   - the action under test (the PR's head) runs IN the sandbox, through its
+#     caller, with the sandbox's own secrets (BOT_TOKEN_SANDBOX, the
+#     steerspec-sync-testbed App), never this token.
 # A branch's scenario changes are tested by running run.sh locally from it.
 #
 # On a promotion (develop -> main in this repo) it is the gate on a release
@@ -20,8 +20,8 @@ name: E2E
 # pull_request, so the e2e-sandbox environment, which admits only the default
 # branch, sees the default branch as the ref. The environment has no required
 # reviewer, so every push to the promotion runs the suite again. The caller
-# hears of no run of this workflow (a pull_request_target run lists no PR), so after it passes, the
-# hourly sweep approves the promotion.
+# hears of no run of this workflow (a pull_request_target run lists no PR), so
+# after it passes, the hourly sweep approves the promotion.
 #
 # The job's name is a literal: GitHub does not evaluate an expression name on a
 # skipped job, so a release PR, which skips it, would report the expression's
@@ -31,9 +31,8 @@ name: E2E
 # would.
 #
 # One sandbox serves every run, and e2e-dispatch.yml shares the group below, so
-# runs queue (GitHub keeps
-# one pending run and cancels an older pending one: re-run a promotion's
-# cancelled e2e check once the sandbox is free).
+# runs queue (GitHub keeps one pending run and cancels an older pending one:
+# re-run a promotion's cancelled e2e check once the sandbox is free).
 
 on:
   pull_request_target:

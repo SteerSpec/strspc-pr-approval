@@ -41,13 +41,14 @@ here (or keep its `base-branch` to `develop` and the bot heads out of it), and u
 `promotion-branches`, `release-branches` and `release-author`.
 
 The two also run on the same events, so each finds the other's job still running. This action
-therefore ignores an unfinished `auto-approve` check (strspc-pr-review's job id), just as it ignores
-its own; a finished one counts like any other check (APPROVE-002). A name alone proves nothing, so
-the check must also come from a GitHub Actions run of the `companion-workflow` file (default
-`.github/workflows/auto-approve.yml`) started by `pull_request_target`, `pull_request_review`,
-`check_run` or `workflow_run`. CI runs on `pull_request`, `push` or
-`merge_group`, so a CI job that happens to share the name is still waited for. Both actions' sweeps
-are ignored too ([below](#the-sweep)). The lookup needs
+therefore ignores an `auto-approve` check (strspc-pr-review's job id), as it ignores its own, but a
+name alone proves nothing: the check must come from a GitHub Actions run of the `companion-workflow`
+file (default `.github/workflows/auto-approve.yml`), and then it is ignored in two cases
+(APPROVE-002). At any status, when the run's event runs the default branch's copy of the file: a
+schedule, `check_run`, `workflow_run`, `pull_request_target`, or a dispatch of the default branch
+([below](#the-sweep)). And while unfinished, when `pull_request_review` started it. A dispatch of
+another branch counts. CI runs on `pull_request`, `push` or `merge_group`, so a CI job that happens
+to share the name is still waited for. The lookup needs
 `actions: read`; without it, the check counts as pending. strspc-pr-review must do the
 same for `strspc-pr-approval`, or its PRs stall on this job.
 
@@ -90,12 +91,16 @@ policy and all. It differs in three ways:
   the checks are read again after approving (APPROVE-015), and the worst case is a skipped merge
   ("already merged") or two approvals of that head.
 
-A sweep runs on the default branch's tip, which is also the head of a promotion from it. Its check
-there judged other PRs, so a run of this job, or of strspc-pr-review's `auto-approve`, from its own
-workflow file for a schedule or a dispatch of the default branch is ignored, finished or not
-(APPROVE-002). Otherwise one red sweep would refuse every promotion until the next tick. Runs this
-job's own events start (`check_run`, `workflow_run`) land on that tip as well and still count, so a
-red one refuses a promotion until a later run of the same name succeeds. A dispatch
+A sweep runs on the default branch's tip, which is also the head of a promotion from it, and so do
+the runs a `check_run` or a `workflow_run` starts: GitHub runs those events from the default branch.
+Most of their checks there judged other PRs, and one red run, a policy error on another PR say, would refuse
+every promotion until a later run of the same name succeeded. A run of this job only gates approval,
+and the run that is evaluating reads everything again, so a run of this job, or of strspc-pr-review's
+`auto-approve`, from its own workflow file is ignored, finished or not, whenever its event runs the
+default branch's copy of that file: a schedule, a `check_run`, a `workflow_run`, a
+`pull_request_target`, or a dispatch of the default branch (APPROVE-002). A `pull_request_review`
+run runs the PR's copy, so it counts like any check, and a red one stays until that job is re-run
+or the PR gets a new review. A dispatch
 of another branch runs that branch's copy of the file, so it counts like any check, and the
 template's job `if:` admits a dispatch of the default branch only.
 

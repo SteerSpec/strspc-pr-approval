@@ -914,7 +914,7 @@ test('APPROVE-015: checks that cannot be re-read withdraw; one that only started
   assert.equal(started.calls.dismissReview.length, 0);
 });
 
-test('APPROVE-002/014: a red sweep check on a promotion head does not refuse it; an event run of the job still does', async () => {
+test('APPROVE-002/014: a red run of the job from the default branch does not refuse a promotion; a review run still does', async () => {
   const self = '.github/workflows/pr-approval.yml';
   const red = (run) => ({
     id: run, name: 'strspc-pr-approval', app: { id: 15368, slug: 'github-actions' }, status: 'completed', conclusion: 'failure',
@@ -927,12 +927,22 @@ test('APPROVE-002/014: a red sweep check on a promotion head does not refuse it;
     workflowRuns: {
       700: { event: 'schedule', path: self, head_branch: 'develop' },
       701: { event: 'workflow_run', path: self, head_branch: 'develop' },
+      702: { event: 'check_run', path: self, head_branch: 'develop' },
+      703: { event: 'pull_request_target', path: self, head_branch: 'develop' },
+      704: { event: 'pull_request_review', path: self, head_branch: 'develop' },
     },
   };
-  const swept = await run({ ...base, checkRuns: [ci, red(700)] });
-  assert.equal(swept.result.decision, 'approved');
+  // Runs from the default branch's copy of the file: a sweep, a check_run or
+  // workflow_run run that judged another PR, and the PR's own event (cg2).
+  for (const id of [700, 701, 702, 703]) {
+    const other = await run({ ...base, checkRuns: [ci, red(id)] });
+    assert.equal(other.result.decision, 'approved', `run ${id}`);
+  }
 
-  const event = await run({ ...base, checkRuns: [ci, red(701)] });
+  // A pull_request_review run runs the PR's copy of the file, so it counts,
+  // and a later green run from the default branch does not hide it.
+  const later = { ...red(701), conclusion: 'success', started_at: '2026-01-01T02:00:00Z' };
+  const event = await run({ ...base, checkRuns: [ci, red(704), later] });
   assert.equal(event.result.decision, 'skip');
   assert.match(event.result.reason, /failing check: strspc-pr-approval \(failure\)/);
 

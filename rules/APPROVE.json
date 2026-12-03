@@ -6,9 +6,9 @@
     "description": "When the action may approve a pull request, and when it must refuse or take an approval back."
   },
   "rule_set": {
-    "version": "0.1.22",
-    "timestamp": "2026-11-26T17:41:43Z",
-    "hash": "blake3:b56b250c449f39c91f3f5961515ce795ee1a189593ae95cdff2413f01af04fd3"
+    "version": "0.1.24",
+    "timestamp": "2026-12-01T21:31:10Z",
+    "hash": "blake3:dc248acbde95ef5b0ece53b3fdb835b63fd7a969a4d33c74461c5def4293ac87"
   },
   "rules": [
     {
@@ -22,9 +22,9 @@
     },
     {
       "id": "APPROVE-002",
-      "revision": 3,
+      "revision": 4,
       "state": "D",
-      "body": "The action MUST NOT approve a pull request while any check on its head is unfinished or has concluded with anything other than success, neutral, skipped, cancelled or stale, ignoring only unfinished runs of its own job, unfinished strspc-pr-review auto-approve runs that GitHub Actions started from the configured companion workflow file for pull_request_target, pull_request_review, check_run or workflow_run, and any run of either job that GitHub Actions started from its own workflow file for a schedule or a dispatch of the default branch, since these gate approval rather than test the code.",
+      "body": "The action MUST NOT approve a pull request while any check on its head is unfinished or has concluded with anything other than success, neutral, skipped, cancelled or stale, ignoring only unfinished runs of its own job, unfinished strspc-pr-review auto-approve runs that GitHub Actions started from the configured companion workflow file for pull_request_target, pull_request_review, check_run or workflow_run, and any run of either job that GitHub Actions started from its own workflow file for a schedule, a check_run, a workflow_run, a pull_request_target or a dispatch of the default branch, since these run the default branch's copy of that file and gate approval rather than test the code.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-09",
       "supersedes": null
@@ -49,9 +49,9 @@
     },
     {
       "id": "APPROVE-005",
-      "revision": 0,
+      "revision": 1,
       "state": "D",
-      "body": "The action MUST approve a promotion pull request only when its head is in this repository and is the tip of the head branch, its title is of type chore and is not marked breaking, its checks pass, and every commit came from a merged pull request into the head branch that, at its merge, had an approval of its final head from a reviewer with push access and no outstanding request for changes.",
+      "body": "The action MUST approve a promotion pull request only when its head is in this repository and is the tip of the head branch, its title is of type chore and is not marked breaking, its checks pass, and every commit came from a merged pull request into the head branch that, at its merge, had no outstanding request for changes and either had an approval of its final head from a reviewer with push access or was merged, without auto-merge or a merge queue, by an account the policy names as a trusted merger.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-09",
       "supersedes": null

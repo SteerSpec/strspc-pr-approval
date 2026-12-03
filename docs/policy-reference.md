@@ -72,12 +72,36 @@ loses its approval and another tool approving as the same account is never touch
 
 | Kind | Default match | Options | Proves (realm rule) |
 |---|---|---|---|
-| `promotion` | head `develop`, base `main` | — | head is the branch tip; title `chore:` and not breaking; every commit came from a merged PR into the head branch with a standing approval of its final head by someone with push access (APPROVE-005) |
+| `promotion` | head `develop`, base `main` | `trusted-mergers` | head is the branch tip; title `chore:` and not breaking; every commit came from a merged PR into the head branch with a standing approval of its final head by someone with push access, or merged by a trusted merger (APPROVE-005) |
 | `release` | head `release-please--branches--*`, author = `options.author` | `author` (required), `source` | head is the tip; the author wrote the PR and every commit (verified, web-flow); every file is owned by release-please as configured at the base; `source` holds nothing the changelog would show (APPROVE-006). Re-checked before a merge (MERGE-005) |
 | `sync-back` | head `chore/sync-release-*`, base `develop`, author | `author` (required), `release-branch` (default `main`) | every commit by the author; every file release-please-owned and identical to the release branch (APPROVE-007) |
 | `pin` | head `chore/core-*`, author | `author` (required), `files` (narrows) | files within `rules/realm.json`, `.strspc/config.yaml`, `rules/_schema/**`; no newer pin PR open (APPROVE-008) |
 | `template-sync` | head `steerspec-sync/*/*`, author, label | `author` (required), `label` (default `steerspec-sync`), `paths` (narrows) | label present; no newer PR for the same template open (APPROVE-009) |
 | `custom` | — (must set `match.base` and `match.authors`) | — | every commit is a verified commit by one of `match.authors`; needs `require.paths` or `require.max-files` (a check name alone bounds nothing: a PR that adds a workflow can post any check) |
+
+### Trusted mergers
+
+A promotion's proof rests on the PRs that put its commits on `develop`. A PR merged through a
+ruleset bypass, with no approval, would refuse every promotion that carries it. When the people who
+can bypass do so deliberately (they read Copilot's review and merge anyway), name them:
+
+```yaml
+- id: promotion
+  kind: promotion
+  rules: [APPROVE-005]
+  options:
+    trusted-mergers: [your-login]
+```
+
+A develop PR without a standing approval then counts when one of these accounts merged it (logins
+compare without case), the account's own merge of the head it saw. So it does not count when anyone's
+change request still stood at the merge (dismiss it first, on the record), or when auto-merge (any
+method) or a merge queue was ever used on the PR: they credit whoever enabled or queued it, though
+commits may land after. Any other merger, such as a workflow's `github-actions`, still refuses the
+promotion, and the reason names who merged it. The approval names every PR that relied on a
+trusted merger, so the review on the promotion shows what was vouched for and by which rule. This
+widens what a promotion approval proves, from "every change was approved" to "every change was
+approved or signed off by a named account": list only accounts that can bypass review on purpose.
 
 ## merge
 

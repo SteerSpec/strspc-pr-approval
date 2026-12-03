@@ -7,36 +7,37 @@ name: E2E
 #
 # Two kinds of code, kept apart:
 #   - the harness (e2e/pr-approval/*.sh) holds E2E_ADMIN_TOKEN, the enterprise
-#     owner's token. It always comes from the default branch (E2E-003): a
-#     dispatch runs only on it, and pull_request_target runs the default
-#     branch's workflow with the default branch checked out, never the PR's.
-#   - the action under test (input `sha`, or the PR's head) runs IN the
-#     sandbox, through its caller, with the sandbox's own secrets
-#     (BOT_TOKEN_SANDBOX, the steerspec-sync-testbed App), never this token.
+#     owner's token. It always comes from the default branch (E2E-003):
+#     pull_request_target runs the default branch's workflow with the default
+#     branch checked out, never the PR's (a dispatch: e2e-dispatch.yml).
+#   - the action under test (the PR's head) runs IN the sandbox, through its
+#     caller, with the sandbox's own secrets (BOT_TOKEN_SANDBOX, the
+#     steerspec-sync-testbed App), never this token.
 # A branch's scenario changes are tested by running run.sh locally from it.
 #
 # On a promotion (develop -> main in this repo) it is the gate on a release
 # (E2E-005), once the e2e check is required on main. pull_request_target, not
 # pull_request, so the e2e-sandbox environment, which admits only the default
 # branch, sees the default branch as the ref. The environment has no required
-# reviewer, so every push to the promotion runs the suite again. The caller hears of no run of this
-# workflow (a pull_request_target run lists no PR), so after it passes, the
-# hourly sweep approves the promotion.
+# reviewer, so every push to the promotion runs the suite again. The caller
+# hears of no run of this workflow (a pull_request_target run lists no PR), so
+# after it passes, the hourly sweep approves the promotion.
 #
-# One sandbox serves every run, so runs queue in the group below (GitHub keeps
-# one pending run and cancels an older pending one: re-run a promotion's
-# cancelled e2e check once the sandbox is free).
+# The job's name is a literal: GitHub does not evaluate an expression name on a
+# skipped job, so a release PR, which skips it, would report the expression's
+# text and leave the required `e2e` check waiting. A dispatch, which may test
+# any SHA, lives in e2e-dispatch.yml and reports as `e2e (dispatch)`, so it
+# never stands in for this check; a skipped `e2e` from a dispatch run here
+# would.
+#
+# One sandbox serves every run, and e2e-dispatch.yml shares the group below, so
+# runs queue (GitHub keeps one pending run and cancels an older pending one:
+# re-run a promotion's cancelled e2e check once the sandbox is free).
 
 on:
   pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  workflow_dispatch:
-    inputs:
-      sha:
-        description: Full SHA of the commit to put under test (empty for the default branch's tip)
-        required: false
-        default: ''
 
 permissions:
   contents: read
@@ -47,19 +48,14 @@ concurrency:
 
 jobs:
   e2e:
-    # The required check on main is `e2e`, so a dispatch, which may test any
-    # SHA, reports under another name.
-    name: ${{ github.event_name == 'workflow_dispatch' && 'e2e (dispatch)' || 'e2e' }}
+    name: e2e
     # Promotions only: a same-repo PR whose head is the default branch. No
-    # github.ref test on that path: if it were not the default branch, the
-    # environment below fails the job, where a test here would skip it, and a
-    # skipped check passes as required.
+    # github.ref test: if it were not the default branch, the environment below
+    # fails the job, where a test here would skip it, and a skipped check passes
+    # as required. Any other PR into main (a release) skips it, which passes.
     if: >-
-      (github.event_name == 'workflow_dispatch' &&
-        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (
-      github.event_name == 'pull_request_target' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.head.ref == github.event.repository.default_branch)
+      github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Admits only the default branch, so a run of any other ref is refused.
@@ -68,19 +64,17 @@ jobs:
       # The default branch, never the PR's head: this checkout holds the harness.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Resolve the commit under test
         env:
-          INPUT_SHA: ${{ inputs.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          sha="${PR_HEAD_SHA:-${INPUT_SHA:-$GITHUB_SHA}}"
-          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::sha must be a full 40-character commit SHA"
+          if [[ ! "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the PR head must be a full 40-character commit SHA"
             exit 1
           fi
-          echo "E2E_EXPECT_SHA=$sha" >>"$GITHUB_ENV"
+          echo "E2E_EXPECT_SHA=$PR_HEAD_SHA" >>"$GITHUB_ENV"
       - name: Put the commit under test
         timeout-minutes: 5
         env:

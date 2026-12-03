@@ -1,0 +1,59 @@
+name: E2E (dispatch)
+
+# Runs the e2e scenarios on demand against the sandbox, with the action pinned
+# to input `sha` (or the default branch's tip). See e2e.yml for the harness and
+# the two kinds of code: the harness and E2E_ADMIN_TOKEN come from the default
+# branch only (E2E-003), which this workflow runs on.
+#
+# Kept apart from e2e.yml so that its check, `e2e (dispatch)`, never stands in
+# for the `e2e` check required on main: a dispatch may test any SHA, and a run
+# of e2e.yml would also leave a skipped `e2e` on the tip it ran from.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full SHA of the commit to put under test (empty for the default branch's tip)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Shared with e2e.yml: one sandbox serves every run.
+concurrency:
+  group: e2e-sandbox
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: e2e (dispatch)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Admits only the default branch, so a run of any other ref is refused.
+    environment: e2e-sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the commit under test
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          sha="${INPUT_SHA:-$GITHUB_SHA}"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character commit SHA"
+            exit 1
+          fi
+          echo "E2E_EXPECT_SHA=$sha" >>"$GITHUB_ENV"
+      - name: Put the commit under test
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.E2E_ADMIN_TOKEN }}
+        run: e2e/pr-approval/sandbox.sh sync "$E2E_EXPECT_SHA"
+      - name: Run the scenarios
+        timeout-minutes: 50
+        env:
+          GH_TOKEN: ${{ secrets.E2E_ADMIN_TOKEN }}
+        run: e2e/pr-approval/run.sh

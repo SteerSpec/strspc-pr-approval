@@ -34,7 +34,8 @@ if (args[0] === 'api') {
   if (p === 'repos/' + repo) out({ default_branch: state.default_branch });
   if (p === 'repos/' + repo + '/actions/variables') out(vars(state.repo_vars));
   if (p === 'repos/' + repo + '/actions/organization-variables') {
-    if (!state.org_vars) fail('HTTP 404');
+    if (state.org_vars_error) fail(state.org_vars_error);
+    if (!state.org_vars) fail('HTTP 404: Not Found');
     out(vars(state.org_vars));
   }
   if (p === 'repos/' + repo + '/actions/secrets') {
@@ -73,23 +74,34 @@ if (args[0] === 'variable' && args[1] === 'delete') {
 fail('stub: unknown command ' + args.join(' '));
 `;
 
+// The lines of templates/pr-approval.yml the script looks for.
 const CALLER = [
   'jobs:',
   '  pr-approval:',
   '    steps:',
-  "      - if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'",
+  '      - id: app',
+  "        if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'",
+  '        uses: actions/create-github-app-token@abc # v3',
   '      - uses: SteerSpec/strspc-pr-approval@abc123 # v1.4.0',
   '        with:',
+  '          bot-login: ${{ vars.STRSPC_PR_APPROVAL_BOT_LOGIN }}',
+  '          approve-token: ${{ secrets.PR_APPROVAL_BOT_TOKEN }}',
+  '          merge-token: ${{ steps.app.outputs.token }}',
   '          dry-run: ${{ vars.STRSPC_PR_APPROVAL_DRY_RUN }}',
 ].join('\n');
 
+// strspc-pr-review's caller, before and after its exclude-heads/exclude-bases inputs.
 const reviewCaller = (ref, withExclude) => [
   'jobs:',
   '  auto-approve:',
   '    steps:',
   `      - uses: SteerSpec/strspc-pr-review@${ref} # v1`,
   '        with:',
-  withExclude ? '          exclude-heads: ${{ vars.STRSPC_PR_AUTO_APPROVE_EXCLUDE_HEADS }}' : '          base-branch: x',
+  '          base-branch: ${{ vars.STRSPC_PR_AUTO_APPROVE_BASE_BRANCH }}',
+  ...(withExclude
+    ? ['          exclude-heads: ${{ vars.STRSPC_PR_AUTO_APPROVE_EXCLUDE_HEADS }}',
+      '          exclude-bases: ${{ vars.STRSPC_PR_AUTO_APPROVE_EXCLUDE_BASES }}']
+    : ['          # exclude-heads: ${{ vars.STRSPC_PR_AUTO_APPROVE_EXCLUDE_HEADS }}']),
 ].join('\n');
 
 // A repository in dry-run, as strspc-pr-approval was before going live.
@@ -113,7 +125,8 @@ function dogfood() {
       [`${REPO}@main:.strspc/pr-approval.yml`]: 'policies: []',
       [`${REPO}@develop:.github/workflows/auto-approve.yml`]: reviewCaller('old', false),
       'SteerSpec/strspc-pr-review@old:action.yml': 'inputs:\n  base-branch:\n',
-      'SteerSpec/strspc-pr-review@new:action.yml': 'inputs:\n  exclude-heads:\n',
+      'SteerSpec/strspc-pr-review@heads:action.yml': 'inputs:\n  exclude-heads:\n  # exclude-bases:\n',
+      'SteerSpec/strspc-pr-review@new:action.yml': 'inputs:\n  exclude-heads:\n  exclude-bases:\n',
     },
     runs: [
       { id: 1, conclusion: 'success', event: 'schedule', log: 'pr-approval pr=9 decision=dry-run reason=sweep' },
@@ -215,6 +228,7 @@ test('live is fine with exclude-bases already covering the target', () => {
   const s = dogfood();
   s.repo_vars.STRSPC_PR_AUTO_APPROVE_BASE_BRANCH = 'main';
   s.repo_vars.STRSPC_PR_AUTO_APPROVE_EXCLUDE_BASES = 'main';
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('new', true);
   const t = setup(s);
   const r = t.run('live');
   assert.equal(r.code, 0, r.err);
@@ -281,7 +295,7 @@ test('exclude is blocked until the pr-review caller and release support it', () 
   delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
   const r = setup(s).run('exclude', '--apply');
   assert.equal(r.code, 1);
-  assert.match(r.out, /does not pass vars\.STRSPC_PR_AUTO_APPROVE_EXCLUDE_HEADS/);
+  assert.match(r.out, /does not pass exclude-heads/);
   assert.match(r.out, /strspc-pr-review@old has no exclude-heads input/);
 
   s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('new', true);
@@ -313,6 +327,83 @@ test('status reports the stage, the variables with their source, and the decisio
   assert.match(r.out, /pr=7 decision=dry-run/);
   assert.doesNotMatch(r.out, /pr=9/, 'sweep runs are not read');
   assert.doesNotMatch(r.out, /decision=skip/);
+});
+
+test('a caller input that is only commented out does not count', () => {
+  const s = dogfood();
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`] = CALLER.replace(
+    '          dry-run: ${{', '          # dry-run: ${{');
+  const r = setup(s).run('dry-run');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not pass dry-run/);
+});
+
+test('live --merge needs the App-token step guarded by the merge variable', () => {
+  const s = dogfood();
+  s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`] = CALLER.replace(
+    "        if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'", "        # if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'");
+  const r = setup(s).run('live', '--merge');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /no step guarded by `if: vars\.STRSPC_PR_APPROVAL_MERGE == 'true'`/);
+});
+
+test('live --merge fails closed when the secrets cannot be listed', () => {
+  const s = dogfood();
+  s.secrets = null;
+  s.org_secrets = null;
+  const r = setup(s).run('live', '--merge');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /blocked: could not list the secrets .* STEERSPEC_APP_ID is unverified/);
+});
+
+test('an organization-variable error other than 404 stops the run', () => {
+  const s = dogfood();
+  s.org_vars_error = 'HTTP 403: Forbidden';
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.err, /cannot list the organization variables/);
+});
+
+test('live is blocked when the policy is missing on a default branch that is the target', () => {
+  const s = dogfood();
+  s.default_branch = 'main';
+  s.files[`${REPO}@main:.github/workflows/pr-approval.yml`] = CALLER;
+  s.files[`${REPO}@main:.github/workflows/auto-approve.yml`] = reviewCaller('old', false);
+  delete s.files[`${REPO}@main:.strspc/pr-approval.yml`];
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /blocked: \.strspc\/pr-approval\.yml is not on main/);
+});
+
+test('live is blocked when pr-review does not read the base-branch variable', () => {
+  const s = dogfood();
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('old', false)
+    .replace('${{ vars.STRSPC_PR_AUTO_APPROVE_BASE_BRANCH }}', 'develop,main');
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not pass base-branch/);
+});
+
+test('exclude needs the pr-approval caller', () => {
+  const s = dogfood();
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  delete s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`];
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('new', true);
+  const r = setup(s).run('exclude');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pr-approval\.yml is not on develop/);
+});
+
+test('exclude --bases needs a release with exclude-bases', () => {
+  const s = dogfood();
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('heads', true);
+  const t = setup(s);
+  assert.equal(t.run('exclude').code, 0);
+  const r = t.run('exclude', '--bases', 'main');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /strspc-pr-review@heads has no exclude-bases input/);
 });
 
 test('usage errors exit 2', () => {

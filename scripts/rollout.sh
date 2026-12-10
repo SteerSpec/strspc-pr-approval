@@ -30,7 +30,7 @@
 #   --heads GLOBS      exclude: the heads strspc-pr-review skips
 #   --bases GLOBS      exclude: the bases strspc-pr-review skips (default: unset)
 #   --from FILE        rollback: a backup this script wrote
-#   --runs N           how many recent pr-approval runs to read (default 15)
+#   --runs N           how many recent pr-approval runs started by a PR event to read (default 40)
 #   --pr-review-workflow PATH   strspc-pr-review's caller (default .github/workflows/auto-approve.yml)
 #   --backup-dir DIR   default ${XDG_STATE_HOME:-~/.local/state}/strspc-pr-approval/rollout
 #
@@ -88,7 +88,7 @@ ghr() {
 # ---- arguments ---------------------------------------------------------------
 
 APPLY=false MERGE=false FORCE=false TARGET=main HEADS="$DEFAULT_EXCLUDE_HEADS" BASES=""
-FROM="" RUNS=15 REVIEW_WORKFLOW=.github/workflows/auto-approve.yml BACKUP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/strspc-pr-approval/rollout"
+FROM="" RUNS=40 REVIEW_WORKFLOW=.github/workflows/auto-approve.yml BACKUP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/strspc-pr-approval/rollout"
 POS=()
 while (($#)); do
   case "$1" in
@@ -127,12 +127,19 @@ load_vars() {
   out=$(ghr api --paginate "repos/$REPO/actions/variables?per_page=30") ||
     die "cannot list $REPO's variables (needs admin on the repository)"
   REPO_VARS=$(vars_map <<<"$out")
-  # Fails for a repository outside an organization; then there are none.
-  if out=$(ghr api --paginate "repos/$REPO/actions/organization-variables?per_page=30" 2>/dev/null); then
+  # A 404 means a repository outside an organization: no organization variables.
+  # Any other failure would hide values that override what the plan assumes.
+  local err
+  err=$(mktemp)
+  if out=$(ghr api --paginate "repos/$REPO/actions/organization-variables?per_page=30" 2>"$err"); then
     ORG_VARS=$(vars_map <<<"$out")
-  else
+  elif grep -q 'HTTP 404' "$err"; then
     ORG_VARS='{}'
+  else
+    cat "$err" >&2; rm -f "$err"
+    die "cannot list the organization variables $REPO sees"
   fi
+  rm -f "$err"
 }
 
 has()  { jq -e --arg n "$2" 'has($n)' <<<"$1" >/dev/null; }
@@ -173,6 +180,16 @@ uses_ref() { # text, action
   grep -oE "uses:[[:space:]]*$2@[^[:space:]#]+" <<<"$1" | head -1 | sed 's/.*@//'
 }
 
+# A workflow's text without YAML comments (a '#' at the start or after a space).
+strip_comments() { sed -E 's/(^|[[:space:]])#.*$//' <<<"$1"; }
+# Whether a workflow passes `<input>: ${{ <expr> ...` on a line of its own.
+passes() { # text, input, expr (vars.X / secrets.X)
+  local expr="${3//./\\.}"
+  grep -Eq "^[[:space:]]*$2:[[:space:]]*\\\$\\{\\{[[:space:]]*$expr([^A-Za-z0-9_]|\$)" < <(strip_comments "$1")
+}
+# Whether an action.yml declares an input.
+declares() { grep -Eq "^  $2:" < <(strip_comments "$1"); }
+
 split_csv() { tr ',' '\n' <<<"$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' || true; }
 
 # ---- plan --------------------------------------------------------------------
@@ -199,21 +216,38 @@ read_callers() {
   REVIEW_CALLER=$(file_at "$REPO" "$REVIEW_WORKFLOW" "$DEFAULT_BRANCH") || REVIEW_CALLER=""
 }
 
-check_caller() {
+# A secret the stage needs: missing blocks; not listable blocks too unless the
+# severity is note (dry-run writes nothing with it).
+need_secret() { # name, severity when undetermined (block|note), why
+  local rc=0
+  secret_visible "$1" || rc=$?
+  case $rc in
+    1) block "secret $1 is not visible to $REPO$3" ;;
+    2) "$2" "could not list the secrets $REPO sees, so $1 is unverified$3" ;;
+  esac
+}
+
+check_caller() { # severity for an unverifiable secret
   if [[ -z "$DEFAULT_CALLER" ]]; then
     block "$CALLER is not on $DEFAULT_BRANCH: add the caller (templates/pr-approval.yml) first"
     return
   fi
-  grep -q "vars\.${PA}DRY_RUN" <<<"$DEFAULT_CALLER" ||
-    block "$CALLER on $DEFAULT_BRANCH does not pass vars.${PA}DRY_RUN; regenerate it from templates/pr-approval.yml"
+  local input expr
+  for input in "dry-run vars.${PA}DRY_RUN" "bot-login vars.${PA}BOT_LOGIN" "approve-token secrets.PR_APPROVAL_BOT_TOKEN"; do
+    expr="${input#* }"; input="${input%% *}"
+    passes "$DEFAULT_CALLER" "$input" "$expr" ||
+      block "$CALLER on $DEFAULT_BRANCH does not pass $input: \${{ $expr }}; regenerate it from templates/pr-approval.yml"
+  done
   [[ -n "$(evar "${PA}BOT_LOGIN")" ]] ||
     block "${PA}BOT_LOGIN is not set for $REPO (repository or organization)"
-  local rc=0
-  secret_visible PR_APPROVAL_BOT_TOKEN || rc=$?
-  case $rc in
-    1) block "secret PR_APPROVAL_BOT_TOKEN is not visible to $REPO" ;;
-    2) note "could not list $REPO's secrets; check that PR_APPROVAL_BOT_TOKEN reaches it" ;;
-  esac
+  need_secret PR_APPROVAL_BOT_TOKEN "$1" ""
+}
+
+# strspc-pr-review's caller, when the stage changes what it reads.
+check_review_caller() { # input, variable
+  [[ -n "$REVIEW_CALLER" ]] || return 0
+  passes "$REVIEW_CALLER" "$1" "vars.$2" ||
+    block "$REVIEW_WORKFLOW does not pass $1: \${{ vars.$2 }}, so changing $2 would do nothing; regenerate it from strspc-pr-review's template"
 }
 
 # Promotion and release targets: --target, plus the bases of pr-review's
@@ -226,39 +260,43 @@ targets() {
   } | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | sort -u
 }
 
-check_policies() { # severity: block|note
+check_policies() { # severity for a target: block|note
   local t
-  for t in $(targets) "$DEFAULT_BRANCH"; do
-    file_at "$REPO" "$POLICY" "$t" >/dev/null && continue
-    if [[ "$t" == "$DEFAULT_BRANCH" ]]; then
-      note "$POLICY is not on $t: bot PRs into $t match no policy"
-    else
+  for t in $(targets); do
+    file_at "$REPO" "$POLICY" "$t" >/dev/null ||
       "$1" "$POLICY is not on $t: PRs into $t match no policy (merge the first promotion carrying it by hand)"
-    fi
   done
+  grep -qxF "$DEFAULT_BRANCH" < <(targets) && return 0
+  file_at "$REPO" "$POLICY" "$DEFAULT_BRANCH" >/dev/null ||
+    note "$POLICY is not on $DEFAULT_BRANCH: bot PRs into $DEFAULT_BRANCH match no policy"
+  return 0
 }
 
 # "pr=N decision=D reason=…" of the last --runs successful pr-approval runs that a
 # PR event started (an hourly sweep with no open PR decides nothing), minus skips.
 recent_decisions() {
-  local ids id
+  local ids dir
   ids=$(ghr run list -R "$REPO" --workflow pr-approval.yml --limit 300 --json databaseId,conclusion,event 2>/dev/null |
     jq -r --argjson n "$RUNS" \
       '[.[] | select(.conclusion == "success" and .event != "schedule")][:$n][] | .databaseId') || return 0
-  for id in $ids; do
-    ghr run view "$id" -R "$REPO" --log 2>/dev/null |
-      grep -oE 'pr-approval pr=[0-9]+ decision=[a-z-]+.*' | grep -v 'decision=skip' | cut -c1-160 || true
-  done | sed 's/^pr-approval //' | sort -u
+  [[ -n "$ids" ]] || return 0
+  # Eight logs at a time, each to its own file so the lines do not interleave.
+  dir=$(mktemp -d)
+  xargs -P 8 -I{} sh -c '"$0" run view "$1" -R "$2" --log >"$3/$1" 2>/dev/null || true' \
+    "$GH" {} "$REPO" "$dir" <<<"$ids"
+  cat "$dir"/* 2>/dev/null | grep -oE 'pr-approval pr=[0-9]+ decision=[a-z-]+.*' |
+    grep -v 'decision=skip' | cut -c1-160 | sed 's/^pr-approval //' | sort -u || true
+  rm -rf "$dir"
 }
 
 plan_dry_run() {
-  check_caller
+  check_caller note
   check_policies note
   want_set "${PA}DRY_RUN" true
 }
 
 plan_live() {
-  check_caller
+  check_caller block
   check_policies block
   if [[ "$(evar "${PA}DRY_RUN")" == "true" ]] && [[ -z "$(recent_decisions | grep 'decision=dry-run' || true)" ]]; then
     gate "no 'decision=dry-run' in the last $RUNS pr-approval runs started by a PR event: nothing shows what pr-approval would do yet"
@@ -272,15 +310,14 @@ plan_live() {
   fi
 
   if $MERGE; then
-    grep -q "vars\.${PA}MERGE" <<<"$DEFAULT_CALLER" ||
-      block "$CALLER does not read vars.${PA}MERGE, so --merge would mint no App token"
-    local s rc
+    grep -Eq "^[[:space:]]*(-[[:space:]]+)?if:[[:space:]]*vars\.${PA}MERGE[[:space:]]*==[[:space:]]*'true'" \
+      < <(strip_comments "$DEFAULT_CALLER") ||
+      block "$CALLER has no step guarded by \`if: vars.${PA}MERGE == 'true'\`, so --merge would mint no App token"
+    passes "$DEFAULT_CALLER" merge-token steps.app.outputs.token ||
+      block "$CALLER does not pass merge-token: \${{ steps.app.outputs.token }}"
+    local s
     for s in STEERSPEC_APP_ID STEERSPEC_PRIVATE_KEY; do
-      rc=0; secret_visible "$s" || rc=$?
-      case $rc in
-        1) block "secret $s is not visible to $REPO (needed with --merge)" ;;
-        2) note "could not list $REPO's secrets; check that $s reaches it" ;;
-      esac
+      need_secret "$s" block " (needed with --merge)"
     done
     want_set "${PA}MERGE" true
   elif [[ "$(evar "${PA}MERGE")" != "true" ]]; then
@@ -290,16 +327,20 @@ plan_live() {
   # strspc-pr-review: keep it off PRs into the targets. Its base-branch falls back to
   # 'main', so it is rewritten without the targets, never deleted.
   local cur remaining t covered=true
+  if [[ -z "$REVIEW_CALLER" ]]; then
+    note "no $REVIEW_WORKFLOW on $DEFAULT_BRANCH: strspc-pr-review does not run here"
+  fi
   cur=$(evar "${PR}BASE_BRANCH"); cur="${cur:-main}"
   for t in $(targets); do
     grep -qxF "$t" < <(split_csv "$(evar "${PR}EXCLUDE_BASES")") || covered=false
   done
   remaining=$(split_csv "$cur" | grep -vxF -f <(targets) | paste -sd, - || true)
   if $covered; then
-    : # exclude-bases already keeps pr-review off every target
+    check_review_caller exclude-bases "${PR}EXCLUDE_BASES"
   elif [[ -z "$remaining" ]]; then
     block "strspc-pr-review's base-branch is '$cur'; without $(targets | paste -sd, -) it would be empty and fall back to 'main'. Set ${PR}EXCLUDE_BASES instead (exclude --bases, needs a strspc-pr-review with exclude-bases)"
   elif [[ "$remaining" != "$cur" ]]; then
+    check_review_caller base-branch "${PR}BASE_BRANCH"
     want_set "${PR}BASE_BRANCH" "$remaining"
   fi
 
@@ -312,19 +353,26 @@ plan_live() {
 }
 
 plan_exclude() {
+  # The PRs strspc-pr-review stops handling need pr-approval to handle them.
+  check_caller block
+  local inputs=(exclude-heads) input
+  [[ -n "$BASES" ]] && inputs+=(exclude-bases)
   if [[ -z "$REVIEW_CALLER" ]]; then
     block "$REVIEW_WORKFLOW (strspc-pr-review's caller) is not on $DEFAULT_BRANCH"
   else
-    grep -q "vars\.${PR}EXCLUDE_HEADS" <<<"$REVIEW_CALLER" ||
-      block "$REVIEW_WORKFLOW does not pass vars.${PR}EXCLUDE_HEADS; regenerate it from strspc-pr-review's template"
+    for input in "${inputs[@]}"; do
+      check_review_caller "$input" "${PR}$(tr 'a-z-' 'A-Z_' <<<"$input")"
+    done
     local ref action
     ref=$(uses_ref "$REVIEW_CALLER" "$PR_REVIEW_REPO")
     if [[ -z "$ref" ]]; then
       block "$REVIEW_WORKFLOW does not use $PR_REVIEW_REPO"
     else
       action=$(file_at "$PR_REVIEW_REPO" action.yml "$ref") || action=""
-      grep -qE '^  exclude-heads:' <<<"$action" ||
-        block "$PR_REVIEW_REPO@$ref has no exclude-heads input; move the caller to a release that has it"
+      for input in "${inputs[@]}"; do
+        declares "$action" "$input" ||
+          block "$PR_REVIEW_REPO@$ref has no $input input; move the caller to a release that has it"
+      done
     fi
   fi
   [[ "$(evar "${PA}DRY_RUN")" == "true" ]] &&

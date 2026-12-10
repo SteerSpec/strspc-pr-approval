@@ -88,9 +88,15 @@ scripts/rollout.sh Owner/repo rollback --from <backup.json>
 
 Each stage checks its preconditions first and refuses when one fails:
 
-- **dry-run**: the caller is on the default branch, and the bot login and token reach the repository.
-- **live**: the policy is on `main`, and a recent run logged a `dry-run` decision.
-- **exclude**: strspc-pr-review's caller passes `exclude-heads`, and its pinned release has that input.
+- **dry-run**: the caller is on the default branch and passes the dry-run, bot-login and token
+  inputs, and the bot login and token reach the repository.
+- **live**: the policy is on `main`, and a recent run logged a `dry-run` decision. With `--merge`,
+  the caller's App-token step is gated on `STRSPC_PR_APPROVAL_MERGE`, and the App secrets reach
+  the repository. strspc-pr-review's caller reads the variable the script changes.
+- **exclude**: pr-approval is live, strspc-pr-review's caller passes `exclude-heads` (and
+  `exclude-bases` with `--bases`), and its pinned release has those inputs.
+
+A secret it cannot list, or an organization variable it cannot read, counts as a failed check.
 
 Before writing, it saves the repository's `STRSPC_PR_APPROVAL_*` and `STRSPC_PR_AUTO_APPROVE_*` variables to a new
 file under `~/.local/state/strspc-pr-approval/rollout/`; `rollback --from` puts them back. It needs

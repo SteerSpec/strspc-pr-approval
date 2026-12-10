@@ -352,6 +352,15 @@ recent_decisions() {
   rm -rf "$dir"
 }
 
+# The base branches of the PRs that a recent decision acted on (dry-run, approved,
+# merged): where a policy is known to load and match.
+acting_bases() {
+  local n
+  for n in $(recent_decisions | sed -nE 's/^pr=([0-9]+) decision=(dry-run|approved|merged) .*/\1/p' | sort -u); do
+    ghr api "repos/$REPO/pulls/$n" 2>/dev/null | jq -r '.base.ref // empty' || true
+  done | sort -u
+}
+
 plan_dry_run() {
   check_caller note
   check_policies note
@@ -361,9 +370,14 @@ plan_dry_run() {
 plan_live() {
   check_caller block
   check_policies block
-  if truthy "$(evar "${PA}DRY_RUN")" && [[ -z "$(recent_decisions | grep 'decision=dry-run' || true)" ]]; then
-    gate "no 'decision=dry-run' in the last $RUNS pr-approval runs started by a PR event: nothing shows what pr-approval would do yet"
-  fi
+  # A policy file on a target can still fail to load or match nothing; a decision
+  # that acts on a PR into that target is what shows it works.
+  local acting t
+  acting=$(acting_bases)
+  for t in $(targets); do
+    grep -qxF "$t" <<<"$acting" ||
+      gate "no pr-approval decision that acts on a PR into $t (dry-run, approved or merged) in the last $RUNS runs started by a PR event: nothing shows its policy there loads and matches"
+  done
 
   # pr-approval: dry-run off. An organization 'true' needs a repository 'false'.
   if truthy "$(ovar "${PA}DRY_RUN")"; then
@@ -373,9 +387,11 @@ plan_live() {
   fi
 
   if $MERGE; then
-    grep -Eq "^[[:space:]]*(-[[:space:]]+)?if:[[:space:]]*vars\.${PA}MERGE[[:space:]]*==[[:space:]]*'true'" \
-      < <(strip_comments "$DEFAULT_CALLER") ||
-      block "$CALLER has no step guarded by \`if: vars.${PA}MERGE == 'true'\`, so --merge would mint no App token"
+    local app
+    app=$(step_of "$DEFAULT_CALLER" actions/create-github-app-token)
+    { grep -Eq "^[[:space:]]*(-[[:space:]]+)?if:[[:space:]]*vars\.${PA}MERGE[[:space:]]*==[[:space:]]*'true'[[:space:]]*\$" <<<"$app" &&
+      grep -Eq "^[[:space:]]*(-[[:space:]]+)?id:[[:space:]]*app[[:space:]]*\$" <<<"$app"; } ||
+      block "$CALLER has no actions/create-github-app-token step \`id: app\` guarded by \`if: vars.${PA}MERGE == 'true'\`: --merge needs that token, minted only when merging is on"
     passes "$(step_of "$DEFAULT_CALLER" SteerSpec/strspc-pr-approval)" merge-token steps.app.outputs.token ||
       block "$CALLER does not pass merge-token: \${{ steps.app.outputs.token }}"
     local s

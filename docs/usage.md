@@ -90,8 +90,9 @@ Each stage checks its preconditions first and refuses when one fails:
 
 - **dry-run**: the caller is on the default branch and passes the dry-run, bot-login and token
   inputs, and the bot login and token reach the repository.
-- **live**: the policy is on `main`, and a recent run logged a `dry-run` decision. With `--merge`,
-  the caller's App-token step is gated on `STRSPC_PR_APPROVAL_MERGE`, and the App secrets reach
+- **live**: the policy is on `main`, and a recent PR-event run acted (`dry-run`, `approved` or
+  `merged`) on a PR into each target, which shows the policy there loads and matches. With `--merge`,
+  the caller's App-token step (`id: app`) is gated on `STRSPC_PR_APPROVAL_MERGE`, and the App secrets reach
   the repository. strspc-pr-review's caller reads the variable the script changes.
 - **exclude**: pr-approval is live, strspc-pr-review's caller passes `exclude-heads` (and
   `exclude-bases` with `--bases`), and its pinned release has those inputs.

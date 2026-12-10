@@ -50,6 +50,11 @@ if (args[0] === 'api') {
     if (!state.org_secrets) fail('HTTP 403');
     pages(state.org_secrets);
   }
+  const pull = p.match(/^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)$/);
+  if (pull) {
+    if (!(state.pulls && pull[1] in state.pulls)) fail('HTTP 404: Not Found');
+    out({ number: Number(pull[1]), base: { ref: state.pulls[pull[1]] } });
+  }
   const m = p.match(/^repos\\/([^/]+\\/[^/]+)\\/contents\\/(.+)$/);
   if (m) {
     const key = m[1] + '@' + ref + ':' + m[2];
@@ -141,6 +146,7 @@ function dogfood() {
         log: 'x\tUNKNOWN STEP\tpr-approval pr=7 decision=dry-run reason=[release] would approve\n' },
       { id: 3, conclusion: 'success', event: 'pull_request_target', log: 'pr-approval pr=8 decision=skip reason=no policy' },
     ],
+    pulls: { 7: 'main', 8: 'main', 9: 'main' },
     calls: [],
   };
 }
@@ -248,7 +254,7 @@ test('live needs a dry-run decision from a PR event, unless forced', () => {
   const t = setup(s);
   const r = t.run('live', '--apply');
   assert.equal(r.code, 1);
-  assert.match(r.out, /check: no 'decision=dry-run'/);
+  assert.match(r.out, /check: no pr-approval decision that acts on a PR into main/);
   assert.deepEqual(t.read().calls, []);
   assert.equal(t.run('live', '--apply', '--force').code, 0);
 });
@@ -352,7 +358,7 @@ test('live --merge needs the App-token step guarded by the merge variable', () =
     "        if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'", "        # if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'");
   const r = setup(s).run('live', '--merge');
   assert.equal(r.code, 1);
-  assert.match(r.out, /no step guarded by `if: vars\.STRSPC_PR_APPROVAL_MERGE == 'true'`/);
+  assert.match(r.out, /no actions\/create-github-app-token step `id: app` guarded by/);
 });
 
 test('live --merge fails closed when the secrets cannot be listed', () => {
@@ -444,7 +450,7 @@ test('a dispatched sweep is not evidence of a dry-run decision', () => {
   s.runs = [{ id: 5, conclusion: 'success', event: 'workflow_dispatch', log: 'pr-approval pr=7 decision=dry-run reason=x' }];
   const r = setup(s).run('live');
   assert.equal(r.code, 1);
-  assert.match(r.out, /check: no 'decision=dry-run'/);
+  assert.match(r.out, /check: no pr-approval decision that acts on a PR into main/);
 });
 
 test('an unreadable caller stops the run instead of counting as missing', () => {
@@ -568,4 +574,39 @@ test('usage errors exit 2', () => {
   const t = setup(dogfood());
   assert.equal(t.run('promote').code, 2);
   assert.equal(t.run('live', '--bogus').code, 2);
+});
+
+test('an empty --target is refused', () => {
+  const r = setup(dogfood()).run('live', '--target', '');
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /--target needs a branch/);
+});
+
+test('live needs a decision that acts on a PR into each target', () => {
+  const s = dogfood();
+  s.pulls = { 7: 'develop', 8: 'main', 9: 'main' }; // the only acting decision was into develop
+  const t = setup(s);
+  const r = t.run('live', '--apply');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /check: no pr-approval decision that acts on a PR into main/);
+  assert.deepEqual(t.read().calls, []);
+});
+
+test('an approved decision is evidence once dry-run is already off', () => {
+  const s = dogfood();
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  s.runs = [{ id: 4, conclusion: 'success', event: 'check_run', log: 'pr-approval pr=8 decision=approved reason=[promotion] ok' }];
+  const r = setup(s).run('live');
+  assert.equal(r.code, 0, r.out + r.err);
+});
+
+test('the merge guard must sit on the App-token step itself', () => {
+  const s = dogfood();
+  s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`] = CALLER
+    .replace("        if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'\n", '')
+    .replace('      - uses: SteerSpec/strspc-pr-approval@', "      - if: vars.STRSPC_PR_APPROVAL_MERGE == 'true'\n        uses: SteerSpec/strspc-pr-approval@");
+  assert.notEqual(s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`], CALLER);
+  const r = setup(s).run('live', '--merge');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /no actions\/create-github-app-token step `id: app` guarded by/);
 });

@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  # Moves the major tag again without a release, e.g. after a failed run (the
+  # release-please job is skipped then).
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -11,6 +14,7 @@ permissions:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Mint a GitHub App token
@@ -42,23 +46,76 @@ jobs:
           # (and fail trying to tag it under develop's ruleset) instead of main.
           target-branch: main
 
-      # Keep the moving major tag (e.g. v1) pointing at the latest release so
-      # Marketplace consumers can pin `@v1` and receive patches/features.
-      # Update the tag via the git refs API (not `git push`): the default
-      # GITHUB_TOKEN cannot push a ref whose commit touches .github/workflows/**
-      # without the (un-grantable) `workflows` permission, but the refs API can
-      # point a tag at an existing commit — which is how release-please itself
-      # tags releases.
-      - name: Update moving major tag
-        if: ${{ steps.release.outputs.release_created }}
+  # Keeps the moving major tag (e.g. v1) on the latest release, so `@v1`
+  # consumers receive patches and features. Not gated on release_created: it
+  # runs after every push to main and on a dispatch, and moves the tag only
+  # when it lags, so a failed move (v1.4.0: `unexpected end of JSON input` from
+  # the refs API) heals on the next run instead of needing a hand-made PATCH.
+  # Via the git refs API, not `git push`: GITHUB_TOKEN cannot push a ref whose
+  # commit touches .github/workflows/** without the `workflows` permission, but
+  # the refs API can point a tag at an existing commit.
+  major-tag:
+    needs: release-please
+    # Also after a failed release-please: a stale tag is repaired either way. A
+    # dispatch only from the default branch, as the other privileged dispatches
+    # here: a branch's copy of this job would run with contents: write.
+    if: >-
+      !cancelled() && (github.event_name == 'push' ||
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    # One repair at a time: an older run reading the previous release could
+    # otherwise PATCH the tag back after a newer run moved it on.
+    concurrency:
+      group: major-tag
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Point the major tag at the latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          MAJOR: v${{ steps.release.outputs.major }}
-          SHA: ${{ steps.release.outputs.sha }}
         run: |
-          if gh api "repos/$REPO/git/ref/tags/$MAJOR" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$REPO/git/refs/tags/$MAJOR" -f sha="$SHA" -F force=true
-          else
-            gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$MAJOR" -f sha="$SHA"
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "::warning::attempt $attempt failed: $*" >&2
+              sleep $((attempt * 5))
+            done
+            return 1
+          }
+          # The latest non-draft, non-prerelease release.
+          tag=$(retry gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::latest release tag '$tag' is not vX.Y.Z"
+            exit 1
           fi
+          major="${tag%%.*}"
+          # commits/<ref> peels an annotated tag to its commit.
+          sha=$(retry gh api "repos/$REPO/commits/$tag" --jq .sha)
+          # matching-refs answers 200 with an empty list when the tag is absent,
+          # so a failed lookup is retried, never mistaken for a missing tag.
+          exists=$(retry gh api "repos/$REPO/git/matching-refs/tags/$major" \
+            --jq "map(select(.ref == \"refs/tags/$major\")) | length")
+          current=""
+          if [[ "$exists" != 0 ]]; then
+            current=$(retry gh api "repos/$REPO/commits/$major" --jq .sha)
+          fi
+          if [[ "$current" == "$sha" ]]; then
+            echo "$major already at $tag ($sha)"
+            exit 0
+          fi
+          # A move can land with its response lost (v1.4.0: a response that did
+          # not parse), and a retried POST then fails on the ref it created. So
+          # a failed move is not the verdict: the read-back below is.
+          if [[ -n "$current" ]]; then
+            retry gh api -X PATCH "repos/$REPO/git/refs/tags/$major" -f sha="$sha" -F force=true >/dev/null ||
+              echo "::warning::moving $major reported a failure; checking where it points" >&2
+          else
+            retry gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$major" -f sha="$sha" >/dev/null ||
+              echo "::warning::creating $major reported a failure; checking where it points" >&2
+          fi
+          moved=$(retry gh api "repos/$REPO/commits/$major" --jq .sha)
+          if [[ "$moved" != "$sha" ]]; then
+            echo "::error::$major is at $moved, expected $sha ($tag)"
+            exit 1
+          fi
+          echo "$major moved to $tag ($sha)"

@@ -48,6 +48,7 @@ if (args[0] === 'api') {
   const m = p.match(/^repos\\/([^/]+\\/[^/]+)\\/contents\\/(.+)$/);
   if (m) {
     const key = m[1] + '@' + ref + ':' + m[2];
+    if (state.file_errors && key in state.file_errors) fail(state.file_errors[key]);
     if (key in state.files) out(state.files[key]);
     fail('HTTP 404: Not Found');
   }
@@ -147,7 +148,7 @@ function setup(state) {
   const run = (...args) => {
     const r = spawnSync('bash', [SCRIPT, REPO, ...args], {
       encoding: 'utf8',
-      env: { ...process.env, ROLLOUT_GH: gh, STUB_STATE: stateFile, XDG_STATE_HOME: path.join(dir, 'state') },
+      env: { ...process.env, ROLLOUT_GH_RETRY_DELAY: '0', ROLLOUT_GH: gh, STUB_STATE: stateFile, XDG_STATE_HOME: path.join(dir, 'state') },
     });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
@@ -438,6 +439,74 @@ test('a dispatched sweep is not evidence of a dry-run decision', () => {
   const r = setup(s).run('live');
   assert.equal(r.code, 1);
   assert.match(r.out, /check: no 'decision=dry-run'/);
+});
+
+test('an unreadable caller stops the run instead of counting as missing', () => {
+  const s = dogfood();
+  s.file_errors = { [`${REPO}@develop:.github/workflows/auto-approve.yml`]: 'HTTP 502: Bad Gateway' };
+  const r = setup(s).run('live');
+  assert.equal(r.code, 3);
+  assert.match(r.err, /cannot read \.github\/workflows\/auto-approve\.yml/);
+});
+
+test('an input with a fallback after the variable does not count', () => {
+  const s = dogfood();
+  s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`] = CALLER.replace(
+    '${{ vars.STRSPC_PR_APPROVAL_DRY_RUN }}', "${{ vars.STRSPC_PR_APPROVAL_DRY_RUN || 'true' }}");
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not pass dry-run/);
+});
+
+test('inputs only count in the step that uses the action', () => {
+  const s = dogfood();
+  s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`] = CALLER
+    .replace('          dry-run: ${{ vars.STRSPC_PR_APPROVAL_DRY_RUN }}', '')
+    + '\n      - uses: some/other@v1\n        with:\n          dry-run: ${{ vars.STRSPC_PR_APPROVAL_DRY_RUN }}';
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not pass dry-run/);
+});
+
+test('an organization dry-run of TRUE counts as true', () => {
+  const s = dogfood();
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  s.org_vars.STRSPC_PR_APPROVAL_DRY_RUN = ' TRUE ';
+  const r = setup(s).run('live');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /set {4}STRSPC_PR_APPROVAL_DRY_RUN=false/);
+});
+
+test('exclude-bases covering the target needs a release with that input', () => {
+  const s = dogfood();
+  s.repo_vars.STRSPC_PR_AUTO_APPROVE_EXCLUDE_BASES = 'main';
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('heads', true);
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /strspc-pr-review@heads has no exclude-bases input/);
+});
+
+test('live checks the base-branch wiring even when no rewrite is needed', () => {
+  const s = dogfood();
+  s.repo_vars.STRSPC_PR_AUTO_APPROVE_BASE_BRANCH = 'develop';
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('old', false)
+    .replace('${{ vars.STRSPC_PR_AUTO_APPROVE_BASE_BRANCH }}', 'main');
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not pass base-branch/);
+});
+
+test('exclude --bases needs a policy on each base, and gates on a pattern', () => {
+  const s = dogfood();
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('new', true);
+  const t = setup(s);
+  let r = t.run('exclude', '--bases', 'release');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /blocked: \.strspc\/pr-approval\.yml is not on release/);
+  r = t.run('exclude', '--bases', 'release/*');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /check: --bases 'release\/\*' is a pattern/);
 });
 
 test('usage errors exit 2', () => {

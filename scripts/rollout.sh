@@ -40,6 +40,9 @@
 # STRSPC_PR_AUTO_APPROVE_* variables to a new file in the backup directory;
 # `rollback --from` that file puts them back. Running a stage again is harmless.
 #
+# Exit status: 0 done (or nothing to do), 1 blocked or a failed check, 2 usage,
+# 3 a file GitHub would not serve (anything but a 404).
+#
 # Needs Bash 4+, jq, and gh authenticated as someone who can administer the
 # repository's variables. ROLLOUT_GH replaces the gh binary (tests).
 
@@ -155,8 +158,27 @@ source_of() {
 }
 
 # A file's text at a ref, or exit 1 when it does not exist.
+# Any other failure stops the run: an unreadable file is not a missing one. It
+# exits 3, which read_into passes on from inside a command substitution.
 file_at() { # repo, path, ref
-  ghr api -H 'Accept: application/vnd.github.raw' "repos/$1/contents/$2?ref=$3" 2>/dev/null
+  local err rc=0
+  err=$(mktemp)
+  ghr api -H 'Accept: application/vnd.github.raw' "repos/$1/contents/$2?ref=$3" 2>"$err" || rc=$?
+  if ((rc != 0)) && ! grep -q 'HTTP 404' "$err"; then
+    cat "$err" >&2; rm -f "$err"
+    printf 'error: cannot read %s at %s in %s\n' "$2" "$3" "$1" >&2
+    exit 3
+  fi
+  rm -f "$err"
+  return "$rc"
+}
+# file_at into a variable: empty, and status 1, when the file does not exist.
+read_into() { # variable, repo, path, ref
+  local __out __rc=0
+  __out=$(file_at "$2" "$3" "$4") || __rc=$?
+  ((__rc <= 1)) || exit "$__rc"
+  printf -v "$1" '%s' "$__out"
+  return "$__rc"
 }
 
 # 0 visible to the repository, 1 not, 2 could not tell (no admin on secrets).
@@ -178,11 +200,33 @@ secret_visible() {
 
 # A workflow's text without YAML comments (a '#' at the start or after a space).
 strip_comments() { sed -E 's/(^|[[:space:]])#.*$//' <<<"$1"; }
-# Whether a workflow passes `<input>: ${{ <expr> ...` on a line of its own.
-passes() { # text, input, expr (vars.X / secrets.X)
-  local expr="${3//./\\.}"
-  grep -Eq "^[[:space:]]*$2:[[:space:]]*\\\$\\{\\{[[:space:]]*$expr([^A-Za-z0-9_]|\$)" < <(strip_comments "$1")
+# The step of a workflow that uses an action: from its `- ` line to the next line
+# indented no deeper, comments stripped. Empty when no step uses it.
+step_of() { # text, action
+  strip_comments "$1" | awk -v act="$2" '
+    { line[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++)
+        if (line[i] ~ ("^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*" act "@")) { u = i; break }
+      if (!u) exit
+      for (s = u; s > 1 && line[s] !~ /^[[:space:]]*-[[:space:]]/; s--) ;
+      match(line[s], /^[[:space:]]*/); indent = RLENGTH
+      print line[s]
+      for (i = s + 1; i <= NR; i++) {
+        if (line[i] ~ /^[[:space:]]*$/) continue
+        match(line[i], /^[[:space:]]*/)
+        if (RLENGTH <= indent) break
+        print line[i]
+      }
+    }'
 }
+# Whether a step passes exactly `<input>: ${{ <expr> }}`: no fallback after it.
+passes() { # step text, input, expr (vars.X / secrets.X / steps.x.outputs.y)
+  local expr="${3//./\\.}"
+  grep -Eq "^[[:space:]]*$2:[[:space:]]*\\\$\\{\\{[[:space:]]*${expr}[[:space:]]*\\}\\}[[:space:]]*\$" <<<"$1"
+}
+# Whether a variable's value reads as true to the action (trimmed, any case).
+truthy() { [[ "$(tr '[:upper:]' '[:lower:]' <<<"$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" == true ]]; }
 # The ref of the first step that runs `uses: <action>@<ref>`, comments stripped.
 uses_ref() { # text, action
   grep -E "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*$2@[^[:space:]]+" < <(strip_comments "$1") |
@@ -213,8 +257,8 @@ want_unset() { # name
 DEFAULT_CALLER="" REVIEW_CALLER=""
 
 read_callers() {
-  DEFAULT_CALLER=$(file_at "$REPO" "$CALLER" "$DEFAULT_BRANCH") || DEFAULT_CALLER=""
-  REVIEW_CALLER=$(file_at "$REPO" "$REVIEW_WORKFLOW" "$DEFAULT_BRANCH") || REVIEW_CALLER=""
+  read_into DEFAULT_CALLER "$REPO" "$CALLER" "$DEFAULT_BRANCH" || true
+  read_into REVIEW_CALLER "$REPO" "$REVIEW_WORKFLOW" "$DEFAULT_BRANCH" || true
 }
 
 # A secret the stage needs: missing blocks; not listable blocks too unless the
@@ -233,12 +277,13 @@ check_caller() { # severity for an unverifiable secret
     block "$CALLER is not on $DEFAULT_BRANCH: add the caller (templates/pr-approval.yml) first"
     return
   fi
-  [[ -n "$(uses_ref "$DEFAULT_CALLER" SteerSpec/strspc-pr-approval)" ]] ||
+  local step input expr
+  step=$(step_of "$DEFAULT_CALLER" SteerSpec/strspc-pr-approval)
+  [[ -n "$step" ]] ||
     block "$CALLER on $DEFAULT_BRANCH has no step that uses SteerSpec/strspc-pr-approval"
-  local input expr
   for input in "dry-run vars.${PA}DRY_RUN" "bot-login vars.${PA}BOT_LOGIN" "approve-token secrets.PR_APPROVAL_BOT_TOKEN"; do
     expr="${input#* }"; input="${input%% *}"
-    passes "$DEFAULT_CALLER" "$input" "$expr" ||
+    passes "$step" "$input" "$expr" ||
       block "$CALLER on $DEFAULT_BRANCH does not pass $input: \${{ $expr }}; regenerate it from templates/pr-approval.yml"
   done
   [[ -n "$(evar "${PA}BOT_LOGIN")" ]] ||
@@ -247,11 +292,20 @@ check_caller() { # severity for an unverifiable secret
 }
 
 # strspc-pr-review's caller, when the stage changes what it reads.
+# The step must pass the variable, and the release it pins must have the input.
 check_review_caller() { # input, variable
   [[ -n "$REVIEW_CALLER" ]] || return 0
-  [[ -n "$(uses_ref "$REVIEW_CALLER" "$PR_REVIEW_REPO")" ]] ||
+  local step ref action
+  step=$(step_of "$REVIEW_CALLER" "$PR_REVIEW_REPO")
+  if [[ -z "$step" ]]; then
     block "$REVIEW_WORKFLOW has no step that uses $PR_REVIEW_REPO, so changing $2 would do nothing"
-  passes "$REVIEW_CALLER" "$1" "vars.$2" ||
+    return 0
+  fi
+  ref=$(uses_ref "$step" "$PR_REVIEW_REPO")
+  read_into action "$PR_REVIEW_REPO" action.yml "$ref" || true
+  declares "$action" "$1" ||
+    block "$PR_REVIEW_REPO@$ref has no $1 input; move the caller to a release that has it"
+  passes "$step" "$1" "vars.$2" ||
     block "$REVIEW_WORKFLOW does not pass $1: \${{ vars.$2 }}, so changing $2 would do nothing; regenerate it from strspc-pr-review's template"
 }
 
@@ -305,12 +359,12 @@ plan_dry_run() {
 plan_live() {
   check_caller block
   check_policies block
-  if [[ "$(evar "${PA}DRY_RUN")" == "true" ]] && [[ -z "$(recent_decisions | grep 'decision=dry-run' || true)" ]]; then
+  if truthy "$(evar "${PA}DRY_RUN")" && [[ -z "$(recent_decisions | grep 'decision=dry-run' || true)" ]]; then
     gate "no 'decision=dry-run' in the last $RUNS pr-approval runs started by a PR event: nothing shows what pr-approval would do yet"
   fi
 
   # pr-approval: dry-run off. An organization 'true' needs a repository 'false'.
-  if [[ "$(ovar "${PA}DRY_RUN")" == "true" ]]; then
+  if truthy "$(ovar "${PA}DRY_RUN")"; then
     want_set "${PA}DRY_RUN" false
   else
     want_unset "${PA}DRY_RUN"
@@ -320,14 +374,14 @@ plan_live() {
     grep -Eq "^[[:space:]]*(-[[:space:]]+)?if:[[:space:]]*vars\.${PA}MERGE[[:space:]]*==[[:space:]]*'true'" \
       < <(strip_comments "$DEFAULT_CALLER") ||
       block "$CALLER has no step guarded by \`if: vars.${PA}MERGE == 'true'\`, so --merge would mint no App token"
-    passes "$DEFAULT_CALLER" merge-token steps.app.outputs.token ||
+    passes "$(step_of "$DEFAULT_CALLER" SteerSpec/strspc-pr-approval)" merge-token steps.app.outputs.token ||
       block "$CALLER does not pass merge-token: \${{ steps.app.outputs.token }}"
     local s
     for s in STEERSPEC_APP_ID STEERSPEC_PRIVATE_KEY; do
       need_secret "$s" block " (needed with --merge)"
     done
     want_set "${PA}MERGE" true
-  elif [[ "$(evar "${PA}MERGE")" != "true" ]]; then
+  elif ! truthy "$(evar "${PA}MERGE")"; then
     note "${PA}MERGE is not 'true': a policy with merge enabled will approve but not merge (pass --merge)"
   fi
 
@@ -346,9 +400,9 @@ plan_live() {
     check_review_caller exclude-bases "${PR}EXCLUDE_BASES"
   elif [[ -z "$remaining" ]]; then
     block "strspc-pr-review's base-branch is '$cur'; without $(targets | paste -sd, -) it would be empty and fall back to 'main'. Set ${PR}EXCLUDE_BASES instead (exclude --bases, needs a strspc-pr-review with exclude-bases)"
-  elif [[ "$remaining" != "$cur" ]]; then
+  else
     check_review_caller base-branch "${PR}BASE_BRANCH"
-    want_set "${PR}BASE_BRANCH" "$remaining"
+    [[ "$remaining" == "$cur" ]] || want_set "${PR}BASE_BRANCH" "$remaining"
   fi
 
   local v
@@ -365,27 +419,27 @@ plan_exclude() {
   check_caller block
   file_at "$REPO" "$POLICY" "$DEFAULT_BRANCH" >/dev/null ||
     block "$POLICY is not on $DEFAULT_BRANCH: the excluded bot PRs into it would match no policy"
-  local inputs=(exclude-heads) input
-  [[ -n "$BASES" ]] && inputs+=(exclude-bases)
+  local inputs=(exclude-heads) input b
+  if [[ -n "$BASES" ]]; then
+    inputs+=(exclude-bases)
+    # pr-review skips every PR into these bases, so each needs a policy here.
+    while IFS= read -r b; do
+      if [[ "$b" == *[*?[]* ]]; then
+        gate "--bases '$b' is a pattern; the script can only check that exact branches have a policy"
+      else
+        file_at "$REPO" "$POLICY" "$b" >/dev/null ||
+          block "$POLICY is not on $b: PRs into it would be skipped by strspc-pr-review and match no policy"
+      fi
+    done < <(split_csv "$BASES")
+  fi
   if [[ -z "$REVIEW_CALLER" ]]; then
     block "$REVIEW_WORKFLOW (strspc-pr-review's caller) is not on $DEFAULT_BRANCH"
   else
     for input in "${inputs[@]}"; do
       check_review_caller "$input" "${PR}$(tr 'a-z-' 'A-Z_' <<<"$input")"
     done
-    local ref action
-    ref=$(uses_ref "$REVIEW_CALLER" "$PR_REVIEW_REPO")
-    if [[ -z "$ref" ]]; then
-      block "$REVIEW_WORKFLOW does not use $PR_REVIEW_REPO"
-    else
-      action=$(file_at "$PR_REVIEW_REPO" action.yml "$ref") || action=""
-      for input in "${inputs[@]}"; do
-        declares "$action" "$input" ||
-          block "$PR_REVIEW_REPO@$ref has no $input input; move the caller to a release that has it"
-      done
-    fi
   fi
-  [[ "$(evar "${PA}DRY_RUN")" == "true" ]] &&
+  truthy "$(evar "${PA}DRY_RUN")" &&
     gate "pr-approval is still in dry-run: the excluded PRs would get no approval from either action (run live first)"
   want_set "${PR}EXCLUDE_HEADS" "$HEADS"
   [[ -n "$BASES" ]] && want_set "${PR}EXCLUDE_BASES" "$BASES"
@@ -437,7 +491,7 @@ status() {
     printf '  %-41s %-29s %s\n' "$v" "$(evar "$v")" "$(source_of "$v")"
   done
   if [[ -z "$DEFAULT_CALLER" ]]; then stage="not started"
-  elif [[ "$(evar "${PA}DRY_RUN")" == "true" ]]; then stage="dry-run"
+  elif truthy "$(evar "${PA}DRY_RUN")"; then stage="dry-run"
   else stage="live"; fi
   [[ "$stage" == live && -n "$(evar "${PR}EXCLUDE_HEADS")" ]] && stage="live + exclude"
   say ""

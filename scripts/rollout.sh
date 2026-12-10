@@ -23,7 +23,8 @@
 # Options:
 #   --apply            make the changes (default: print them)
 #   --merge            live: also set STRSPC_PR_APPROVAL_MERGE=true, which the
-#                      caller needs to mint the App token merges use
+#                      caller needs to mint the App token merges use; without it,
+#                      live sets it false if it reads true
 #   --force            go past a check that only gates (no dry-run decision seen
 #                      before live; pr-approval still in dry-run before exclude)
 #   --target BRANCH    the promotion/release base (default main)
@@ -184,12 +185,13 @@ read_into() { # variable, repo, path, ref
 # 0 visible to the repository, 1 not, 2 could not tell (no admin on secrets).
 secret_visible() {
   local repo_list org_list known=false
-  if repo_list=$(ghr api "repos/$REPO/actions/secrets?per_page=100" 2>/dev/null); then
+  # --paginate prints one object per page; jq -s reads them all.
+  if repo_list=$(ghr api --paginate "repos/$REPO/actions/secrets?per_page=100" 2>/dev/null); then
     known=true
-    jq -e --arg n "$1" 'any(.secrets[]; .name == $n)' <<<"$repo_list" >/dev/null && return 0
+    jq -s -e --arg n "$1" 'any(.[].secrets[]; .name == $n)' <<<"$repo_list" >/dev/null && return 0
   fi
-  if org_list=$(ghr api "repos/$REPO/actions/organization-secrets?per_page=100" 2>/dev/null); then
-    jq -e --arg n "$1" 'any(.secrets[]; .name == $n)' <<<"$org_list" >/dev/null && return 0
+  if org_list=$(ghr api --paginate "repos/$REPO/actions/organization-secrets?per_page=100" 2>/dev/null); then
+    jq -s -e --arg n "$1" 'any(.[].secrets[]; .name == $n)' <<<"$org_list" >/dev/null && return 0
   else
     known=false
   fi
@@ -381,8 +383,12 @@ plan_live() {
       need_secret "$s" block " (needed with --merge)"
     done
     want_set "${PA}MERGE" true
-  elif ! truthy "$(evar "${PA}MERGE")"; then
-    note "${PA}MERGE is not 'true': a policy with merge enabled will approve but not merge (pass --merge)"
+  elif truthy "$(evar "${PA}MERGE")"; then
+    # Merging is opt-in: without --merge, live leaves it off.
+    want_set "${PA}MERGE" false
+    note "merges stay off: a policy with merge enabled will approve but not merge (pass --merge)"
+  else
+    note "merges stay off: a policy with merge enabled will approve but not merge (pass --merge)"
   fi
 
   # strspc-pr-review: keep it off PRs into the targets. Its base-branch falls back to
@@ -517,14 +523,59 @@ backup() {
   say "backup: $file"
 }
 
-apply_ops() {
-  local op kind name value
-  for op in "${OPS[@]}"; do
-    IFS=$'\t' read -r kind name value <<<"$op"
-    if [[ "$kind" == set ]]; then
-      ghr variable set "$name" -R "$REPO" --body "$value" >/dev/null
+# Writes go in an order where every state in between is safe: what makes
+# pr-approval do less first (dry-run on, merges off), then strspc-pr-review's
+# routing, then what makes pr-approval do more, dry-run off last. Until that last
+# write pr-approval only reports, so the two never act on the same PR.
+op_rank() { # kind, name, value
+  case "$2" in
+    "${PA}DRY_RUN") if [[ "$1" == set ]] && truthy "$3"; then echo 0; else echo 4; fi ;;
+    "${PA}MERGE") if [[ "$1" == set ]] && truthy "$3"; then echo 3; else echo 0; fi ;;
+    "${PR}"*) echo 1 ;;
+    *) echo 2 ;;
+  esac
+}
+order_ops() {
+  local op kind name value sorted=()
+  ((${#OPS[@]})) || return 0
+  while IFS= read -r op; do sorted+=("${op#*	}"); done < <(
+    for op in "${OPS[@]}"; do
+      IFS=$'\t' read -r kind name value <<<"$op"
+      printf '%s\t%s\n' "$(op_rank "$kind" "$name" "$value")" "$op"
+    done | sort -s -t $'\t' -k1,1n)
+  OPS=("${sorted[@]}")
+}
+
+write_var() { # kind, name, value
+  if [[ "$1" == set ]]; then
+    ghr variable set "$2" -R "$REPO" --body "$3" >/dev/null
+  else
+    ghr variable delete "$2" -R "$REPO" >/dev/null
+  fi
+}
+
+# A failed write puts back, newest first, what the writes before it changed.
+undo_ops() { # count of applied ops
+  local i op kind name value
+  warn "restoring the ${1} variable(s) already written"
+  for ((i = $1 - 1; i >= 0; i--)); do
+    IFS=$'\t' read -r kind name value <<<"${OPS[i]}"
+    if has "$REPO_VARS" "$name"; then
+      write_var set "$name" "$(rvar "$name")" || warn "could not restore $name; use rollback --from the backup"
     else
-      ghr variable delete "$name" -R "$REPO" >/dev/null
+      write_var delete "$name" || warn "could not delete $name; use rollback --from the backup"
+    fi
+  done
+}
+
+apply_ops() {
+  local i op kind name value
+  for ((i = 0; i < ${#OPS[@]}; i++)); do
+    IFS=$'\t' read -r kind name value <<<"${OPS[i]}"
+    if ! write_var "$kind" "$name" "$value"; then
+      warn "could not $kind $name"
+      undo_ops "$i"
+      die "stopped; the variables are as they were (backup above)"
     fi
   done
   load_vars
@@ -553,6 +604,7 @@ if [[ "$STAGE" == status ]]; then
 fi
 
 "plan_${STAGE//-/_}"
+order_ops
 
 say "$REPO: $STAGE"
 for m in "${NOTES[@]}"; do say "  note: $m"; done

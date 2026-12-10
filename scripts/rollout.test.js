@@ -38,12 +38,17 @@ if (args[0] === 'api') {
     if (!state.org_vars) fail('HTTP 404: Not Found');
     out(vars(state.org_vars));
   }
+  // With --paginate, one page per secret, as gh prints a page per object.
+  const pages = (names) => args.includes('--paginate')
+    ? out(names.map((name) => JSON.stringify({ secrets: [{ name }] })).join('\\n') || '{"secrets":[]}')
+    : out({ secrets: names.slice(0, 1).map((name) => ({ name })) });
   if (p === 'repos/' + repo + '/actions/secrets') {
     if (!state.secrets) fail('HTTP 403');
-    out({ secrets: state.secrets.map((name) => ({ name })) });
+    pages(state.secrets);
   }
   if (p === 'repos/' + repo + '/actions/organization-secrets') {
-    out({ secrets: (state.org_secrets || []).map((name) => ({ name })) });
+    if (!state.org_secrets) fail('HTTP 403');
+    pages(state.org_secrets);
   }
   const m = p.match(/^repos\\/([^/]+\\/[^/]+)\\/contents\\/(.+)$/);
   if (m) {
@@ -61,6 +66,7 @@ if (args[0] === 'run' && args[1] === 'view') {
   const run = state.runs.find((r) => String(r.id) === args[2]);
   out(run ? run.log : '');
 }
+if (args[0] === 'variable' && (state.fail_writes || []).includes(args[2])) fail('HTTP 502: Bad Gateway');
 if (args[0] === 'variable' && args[1] === 'set') {
   state.repo_vars[args[2]] = flag('--body');
   state.calls.push('set ' + args[2] + '=' + flag('--body'));
@@ -507,6 +513,55 @@ test('exclude --bases needs a policy on each base, and gates on a pattern', () =
   r = t.run('exclude', '--bases', 'release/*');
   assert.equal(r.code, 1);
   assert.match(r.out, /check: --bases 'release\/\*' is a pattern/);
+});
+
+test('live hands off the routing first and turns dry-run off last', () => {
+  const t = setup(dogfood());
+  assert.equal(t.run('live', '--merge', '--apply').code, 0);
+  assert.deepEqual(t.read().calls, [
+    'set STRSPC_PR_AUTO_APPROVE_BASE_BRANCH=develop',
+    'delete STRSPC_PR_AUTO_APPROVE_PROMOTION_BRANCHES',
+    'delete STRSPC_PR_AUTO_APPROVE_RELEASE_BRANCHES',
+    'delete STRSPC_PR_AUTO_APPROVE_RELEASE_AUTHOR',
+    'set STRSPC_PR_APPROVAL_MERGE=true',
+    'delete STRSPC_PR_APPROVAL_DRY_RUN',
+  ]);
+});
+
+test('rollback puts dry-run back first', () => {
+  const t = setup(dogfood());
+  assert.equal(t.run('live', '--merge', '--apply').code, 0);
+  const [backup] = t.backups();
+  assert.equal(t.run('rollback', '--from', backup, '--apply').code, 0);
+  const calls = t.read().calls.slice(6);
+  assert.equal(calls[0], 'delete STRSPC_PR_APPROVAL_MERGE');
+  assert.equal(calls[1], 'set STRSPC_PR_APPROVAL_DRY_RUN=true');
+});
+
+test('a failed write restores what was already written', () => {
+  const s = dogfood();
+  s.fail_writes = ['STRSPC_PR_AUTO_APPROVE_RELEASE_AUTHOR'];
+  const t = setup(s);
+  const r = t.run('live', '--merge', '--apply');
+  assert.equal(r.code, 1);
+  assert.match(r.err, /could not delete STRSPC_PR_AUTO_APPROVE_RELEASE_AUTHOR/);
+  assert.deepEqual(t.read().repo_vars, dogfood().repo_vars);
+  assert.ok(!t.read().calls.some((c) => c.includes('DRY_RUN')), 'dry-run was never touched');
+});
+
+test('live without --merge turns an effective merge off', () => {
+  const s = dogfood();
+  s.org_vars.STRSPC_PR_APPROVAL_MERGE = 'true';
+  const r = setup(s).run('live');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /set {4}STRSPC_PR_APPROVAL_MERGE=false/);
+});
+
+test('secrets are found past the first page', () => {
+  const s = dogfood();
+  s.org_secrets = ['A', 'B', 'PR_APPROVAL_BOT_TOKEN', 'STEERSPEC_APP_ID', 'STEERSPEC_PRIVATE_KEY'];
+  const r = setup(s).run('live', '--merge');
+  assert.equal(r.code, 0, r.out + r.err);
 });
 
 test('usage errors exit 2', () => {

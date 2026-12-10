@@ -97,6 +97,9 @@ Each stage checks its preconditions first and refuses when one fails:
   `exclude-bases` with `--bases`), and its pinned release has those inputs.
 
 A secret it cannot list, or an organization variable it cannot read, counts as a failed check.
+Writes go in an order where every state in between is safe: strspc-pr-review's routing first,
+dry-run off last. A write that fails puts back the ones before it. `live` without `--merge`
+leaves merging off, even if `STRSPC_PR_APPROVAL_MERGE` was true.
 
 Before writing, it saves the repository's `STRSPC_PR_APPROVAL_*` and `STRSPC_PR_AUTO_APPROVE_*` variables to a new
 file under `~/.local/state/strspc-pr-approval/rollout/`; `rollback --from` puts them back. It needs

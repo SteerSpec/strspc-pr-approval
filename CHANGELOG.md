@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.0...v1.4.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **release:** move the major tag whenever it lags the latest release ([#49](https://github.com/SteerSpec/strspc-pr-approval/issues/49)) ([beabea5](https://github.com/SteerSpec/strspc-pr-approval/commit/beabea51a83f54d7c0df6d638e931e4e7a563fe8))
+
 ## [1.4.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.3.0...v1.4.0) (2026-12-03)
 
 

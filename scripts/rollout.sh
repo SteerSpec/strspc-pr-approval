@@ -570,16 +570,18 @@ write_var() { # kind, name, value
   fi
 }
 
-# A failed write puts back, newest first, what the writes before it changed.
-undo_ops() { # count of applied ops
-  local i op kind name value
-  warn "restoring the ${1} variable(s) already written"
+# A failed write puts back, newest first, what it and the writes before it changed:
+# a write that times out or gets a 5xx may still have been applied.
+undo_ops() { # count of ops to restore, the failed one included
+  local i op kind name value err
+  warn "restoring the ${1} variable(s) written or attempted"
   for ((i = $1 - 1; i >= 0; i--)); do
     IFS=$'\t' read -r kind name value <<<"${OPS[i]}"
     if has "$REPO_VARS" "$name"; then
       write_var set "$name" "$(rvar "$name")" || warn "could not restore $name; use rollback --from the backup"
-    else
-      write_var delete "$name" || warn "could not delete $name; use rollback --from the backup"
+    else # it was unset; a 404 means the write never landed
+      err=$(write_var delete "$name" 2>&1) || grep -q 'HTTP 404' <<<"$err" ||
+        warn "could not delete $name ($err); use rollback --from the backup"
     fi
   done
 }
@@ -590,7 +592,7 @@ apply_ops() {
     IFS=$'\t' read -r kind name value <<<"${OPS[i]}"
     if ! write_var "$kind" "$name" "$value"; then
       warn "could not $kind $name"
-      undo_ops "$i"
+      undo_ops "$((i + 1))"
       die "stopped; the variables are as they were (backup above)"
     fi
   done

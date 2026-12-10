@@ -71,17 +71,27 @@ if (args[0] === 'run' && args[1] === 'view') {
   const run = state.runs.find((r) => String(r.id) === args[2]);
   out(run ? run.log : '');
 }
-if (args[0] === 'variable' && (state.fail_writes || []).includes(args[2])) fail('HTTP 502: Bad Gateway');
+// fail_writes: a write fails unapplied, three times (rollout.sh retries a 5xx twice);
+// applied_then_fail: it lands each time, then reports a 502. The restore succeeds.
+const thrice = (list) => {
+  const left = (state[list] || {})[args[2]];
+  if (!left) return false;
+  state[list][args[2]] = left - 1; save(); return true;
+};
+const failing = (names) => Object.fromEntries((names || []).map((n) => [n, 3]));
+if (!state.armed) { state.armed = true; state.fail_writes = failing(state.fail_writes); state.applied_then_fail = failing(state.applied_then_fail); save(); }
+if (args[0] === 'variable' && thrice('fail_writes')) fail('HTTP 502: Bad Gateway');
+const thenFail = args[0] === 'variable' && thrice('applied_then_fail');
 if (args[0] === 'variable' && args[1] === 'set') {
   state.repo_vars[args[2]] = flag('--body');
   state.calls.push('set ' + args[2] + '=' + flag('--body'));
-  save(); out('');
+  save(); if (thenFail) fail('HTTP 502: Bad Gateway'); out('');
 }
 if (args[0] === 'variable' && args[1] === 'delete') {
   if (!(args[2] in state.repo_vars)) fail('HTTP 404');
   delete state.repo_vars[args[2]];
   state.calls.push('delete ' + args[2]);
-  save(); out('');
+  save(); if (thenFail) fail('HTTP 502: Bad Gateway'); out('');
 }
 fail('stub: unknown command ' + args.join(' '));
 `;
@@ -609,4 +619,24 @@ test('the merge guard must sit on the App-token step itself', () => {
   const r = setup(s).run('live', '--merge');
   assert.equal(r.code, 1);
   assert.match(r.out, /no actions\/create-github-app-token step `id: app` guarded by/);
+});
+
+test('a write that lands but reports an error is restored too', () => {
+  const s = dogfood();
+  s.applied_then_fail = ['STRSPC_PR_AUTO_APPROVE_RELEASE_AUTHOR'];
+  const t = setup(s);
+  const r = t.run('live', '--merge', '--apply');
+  assert.equal(r.code, 1);
+  assert.deepEqual(t.read().repo_vars, dogfood().repo_vars);
+  assert.doesNotMatch(r.err, /use rollback/);
+});
+
+test('restoring a failed set of an unset variable is quiet about the 404', () => {
+  const s = dogfood();
+  s.fail_writes = ['STRSPC_PR_APPROVAL_MERGE'];
+  const t = setup(s);
+  const r = t.run('live', '--merge', '--apply');
+  assert.equal(r.code, 1);
+  assert.deepEqual(t.read().repo_vars, dogfood().repo_vars);
+  assert.doesNotMatch(r.err, /use rollback/);
 });

@@ -94,6 +94,7 @@ npm test               # unit tests: scripts/pr-approval/**/*.test.js
 npm run test:coverage  # same tests + coverage gate (80% line / 70% branch); this is what CI runs
 npm run lint           # actionlint (workflows + template) + strspc lint (rules/)
 node scripts/backtest.js --repo SteerSpec/strspc-sync --since 2026-09-01   # dry-run replay over PR history
+scripts/rollout.sh SteerSpec/strspc-sync status    # rollout stage of a repo; dry-run|live|exclude|rollback, --apply to write
 ```
 
 `npm run lint` shells out to `actionlint` and `strspc` — install them separately.

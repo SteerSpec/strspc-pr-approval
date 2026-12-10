@@ -75,6 +75,38 @@ Set `STRSPC_PR_APPROVAL_DRY_RUN=true` first. Each run's summary shows the decisi
 have taken, the matching policy and the rule IDs. Then measure against history with
 `node scripts/backtest.js --repo Owner/repo --since YYYY-MM-DD` and switch dry-run off.
 
+`scripts/rollout.sh` makes those variable changes, one stage at a time. It prints the plan, and
+writes only with `--apply`:
+
+```sh
+scripts/rollout.sh Owner/repo status            # caller, policies, variables, recent decisions
+scripts/rollout.sh Owner/repo dry-run --apply   # STRSPC_PR_APPROVAL_DRY_RUN=true
+scripts/rollout.sh Owner/repo live --merge      # dry-run off, merges on; strspc-pr-review off main
+scripts/rollout.sh Owner/repo exclude           # strspc-pr-review skips the bot heads into develop
+scripts/rollout.sh Owner/repo rollback --from <backup.json>
+```
+
+Each stage checks its preconditions first and refuses when one fails:
+
+- **dry-run**: the caller is on the default branch and passes the dry-run, bot-login and token
+  inputs, and the bot login and token reach the repository.
+- **live**: the policy is on `main`, and a recent PR-event run acted (`dry-run`, `approved` or
+  `merged`) on a PR into each target, which shows the policy there loads and matches. With `--merge`,
+  the caller's App-token step (`id: app`) is gated on `STRSPC_PR_APPROVAL_MERGE`, and the App secrets reach
+  the repository. strspc-pr-review's caller reads the variable the script changes.
+- **exclude**: pr-approval is live, strspc-pr-review's caller passes `exclude-heads` (and
+  `exclude-bases` with `--bases`), and its pinned release has those inputs.
+
+A secret it cannot list, or an organization variable it cannot read, counts as a failed check.
+Writes go in an order where every state in between is safe: strspc-pr-review's routing first,
+dry-run off last. A write that fails puts back itself (it may have landed) and the ones before it. `live` without `--merge`
+leaves merging off, even if `STRSPC_PR_APPROVAL_MERGE` was true.
+
+Before writing, it saves the repository's `STRSPC_PR_APPROVAL_*` and `STRSPC_PR_AUTO_APPROVE_*` variables to a new
+file under `~/.local/state/strspc-pr-approval/rollout/`; `rollback --from` puts them back. It needs
+Bash 4+, `jq`, and `gh` signed in with admin rights on the repository. It writes repository
+variables only. An organization variable it cannot override is reported as a note.
+
 ## Branch protection
 
 The action approves a PR only when every check on its head is green, and merges only when GitHub

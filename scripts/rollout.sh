@@ -175,10 +175,6 @@ secret_visible() {
   return 2
 }
 
-# The ref of the first `uses: <action>@<ref>` in a workflow's text.
-uses_ref() { # text, action
-  grep -oE "uses:[[:space:]]*$2@[^[:space:]#]+" <<<"$1" | head -1 | sed 's/.*@//'
-}
 
 # A workflow's text without YAML comments (a '#' at the start or after a space).
 strip_comments() { sed -E 's/(^|[[:space:]])#.*$//' <<<"$1"; }
@@ -186,6 +182,11 @@ strip_comments() { sed -E 's/(^|[[:space:]])#.*$//' <<<"$1"; }
 passes() { # text, input, expr (vars.X / secrets.X)
   local expr="${3//./\\.}"
   grep -Eq "^[[:space:]]*$2:[[:space:]]*\\\$\\{\\{[[:space:]]*$expr([^A-Za-z0-9_]|\$)" < <(strip_comments "$1")
+}
+# The ref of the first step that runs `uses: <action>@<ref>`, comments stripped.
+uses_ref() { # text, action
+  grep -E "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*$2@[^[:space:]]+" < <(strip_comments "$1") |
+    head -1 | sed -E 's/.*@([^[:space:]]+).*/\1/' || true
 }
 # Whether an action.yml declares an input.
 declares() { grep -Eq "^  $2:" < <(strip_comments "$1"); }
@@ -232,6 +233,8 @@ check_caller() { # severity for an unverifiable secret
     block "$CALLER is not on $DEFAULT_BRANCH: add the caller (templates/pr-approval.yml) first"
     return
   fi
+  [[ -n "$(uses_ref "$DEFAULT_CALLER" SteerSpec/strspc-pr-approval)" ]] ||
+    block "$CALLER on $DEFAULT_BRANCH has no step that uses SteerSpec/strspc-pr-approval"
   local input expr
   for input in "dry-run vars.${PA}DRY_RUN" "bot-login vars.${PA}BOT_LOGIN" "approve-token secrets.PR_APPROVAL_BOT_TOKEN"; do
     expr="${input#* }"; input="${input%% *}"
@@ -246,6 +249,8 @@ check_caller() { # severity for an unverifiable secret
 # strspc-pr-review's caller, when the stage changes what it reads.
 check_review_caller() { # input, variable
   [[ -n "$REVIEW_CALLER" ]] || return 0
+  [[ -n "$(uses_ref "$REVIEW_CALLER" "$PR_REVIEW_REPO")" ]] ||
+    block "$REVIEW_WORKFLOW has no step that uses $PR_REVIEW_REPO, so changing $2 would do nothing"
   passes "$REVIEW_CALLER" "$1" "vars.$2" ||
     block "$REVIEW_WORKFLOW does not pass $1: \${{ vars.$2 }}, so changing $2 would do nothing; regenerate it from strspc-pr-review's template"
 }
@@ -278,10 +283,12 @@ recent_decisions() {
   local ids dir
   ids=$(ghr run list -R "$REPO" --workflow pr-approval.yml --limit 300 --json databaseId,conclusion,event 2>/dev/null |
     jq -r --argjson n "$RUNS" \
-      '[.[] | select(.conclusion == "success" and .event != "schedule")][:$n][] | .databaseId') || return 0
+      '[.[] | select(.conclusion == "success" and
+        (.event | IN("pull_request_target", "pull_request_review", "check_run", "workflow_run")))][:$n][] | .databaseId') || return 0
   [[ -n "$ids" ]] || return 0
   # Eight logs at a time, each to its own file so the lines do not interleave.
   dir=$(mktemp -d)
+  # shellcheck disable=SC2016 # the inner sh expands $0..$3, not this shell
   xargs -P 8 -I{} sh -c '"$0" run view "$1" -R "$2" --log >"$3/$1" 2>/dev/null || true' \
     "$GH" {} "$REPO" "$dir" <<<"$ids"
   cat "$dir"/* 2>/dev/null | grep -oE 'pr-approval pr=[0-9]+ decision=[a-z-]+.*' |
@@ -353,8 +360,11 @@ plan_live() {
 }
 
 plan_exclude() {
-  # The PRs strspc-pr-review stops handling need pr-approval to handle them.
+  # The PRs strspc-pr-review stops handling need pr-approval to handle them, with
+  # a policy on the branch they go into.
   check_caller block
+  file_at "$REPO" "$POLICY" "$DEFAULT_BRANCH" >/dev/null ||
+    block "$POLICY is not on $DEFAULT_BRANCH: the excluded bot PRs into it would match no policy"
   local inputs=(exclude-heads) input
   [[ -n "$BASES" ]] && inputs+=(exclude-bases)
   if [[ -z "$REVIEW_CALLER" ]]; then

@@ -406,6 +406,40 @@ test('exclude --bases needs a release with exclude-bases', () => {
   assert.match(r.out, /strspc-pr-review@heads has no exclude-bases input/);
 });
 
+test('a caller that does not run the action does not count', () => {
+  const s = dogfood();
+  s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`] = CALLER.replace(
+    '      - uses: SteerSpec/strspc-pr-approval@abc123', '      # - uses: SteerSpec/strspc-pr-approval@abc123');
+  let r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /has no step that uses SteerSpec\/strspc-pr-approval/);
+
+  const s2 = dogfood();
+  s2.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('old', false)
+    .replace('      - uses: SteerSpec/strspc-pr-review@old', '      # - uses: SteerSpec/strspc-pr-review@new\n      - run: true');
+  r = setup(s2).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /auto-approve\.yml has no step that uses SteerSpec\/strspc-pr-review/);
+});
+
+test('exclude needs the policy on the default branch', () => {
+  const s = dogfood();
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  delete s.files[`${REPO}@develop:.strspc/pr-approval.yml`];
+  s.files[`${REPO}@develop:.github/workflows/auto-approve.yml`] = reviewCaller('new', true);
+  const r = setup(s).run('exclude');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pr-approval\.yml is not on develop: the excluded bot PRs/);
+});
+
+test('a dispatched sweep is not evidence of a dry-run decision', () => {
+  const s = dogfood();
+  s.runs = [{ id: 5, conclusion: 'success', event: 'workflow_dispatch', log: 'pr-approval pr=7 decision=dry-run reason=x' }];
+  const r = setup(s).run('live');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /check: no 'decision=dry-run'/);
+});
+
 test('usage errors exit 2', () => {
   const t = setup(dogfood());
   assert.equal(t.run('promote').code, 2);

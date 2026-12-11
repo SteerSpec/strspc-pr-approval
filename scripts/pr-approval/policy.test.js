@@ -144,9 +144,8 @@ test('POLICY-005: each policy cites at least one well-formed rule ID', () => {
   expectError(file([pol('a', { rules: undefined })]), /must cite at least one realm rule ID/);
   expectError(file([pol('a', { rules: [] })]), /must cite at least one realm rule ID/);
   expectError(file([pol('a', { rules: ['nope'] })]), /'nope' is not a rule ID/);
-  // v1 resolves IDs in the file's own realm only, so a realm prefix is refused
-  // rather than looked up in the wrong realm.
-  expectError(file([pol('a', { rules: ['dev.steerspec.core:CORE-001'] })]), /names realm dev\.steerspec\.core/);
+  // A realm prefix is well-formed; it is resolved at load time (POLICY-009).
+  assert.deepEqual(errorsOf(file([pol('a', { rules: ['APPROVE-006', 'dev.steerspec.core:CORE-001'] })])), []);
   assert.deepEqual(errorsOf(file([pol('a', { rules: ['CORE-001'] })])), []);
 });
 
@@ -375,6 +374,97 @@ test('POLICY-005: each entity file is read once; checkRules:false skips the real
   const loaded = await policy.loadPolicy({ github: bare, root: ROOT, kinds, checkRules: false });
   assert.deepEqual(loaded.policies.map((p) => p.id), ['a']);
   assert.deepEqual(bare.calls.getContent, [rootKey()]);
+});
+
+// --- realm-prefixed citations (POLICY-009) -------------------------------------
+
+const CORE = 'SteerSpec/strspc-rules@v1.26.0/rules/core';
+const manifest = (deps, id = 'dev.example.app') => ({ realm: { id }, dependencies: deps });
+const coreDep = (source = `github://${CORE}`) => ({ realm_id: 'dev.steerspec.core', version: '1.26.0', source });
+// An undefined value in `files` removes that file.
+const prefixed = (rules, files = {}, refs = ['SteerSpec/strspc-rules:tags/v1.26.0']) => {
+  const all = {
+    [rootKey()]: file([pol('a', { rules })]),
+    ...REALM_FILES,
+    'o/r@main/rules/realm.json': manifest([coreDep()]),
+    [`${CORE}/RUL.json`]: entity([{ id: 'RUL-004', state: 'I' }, { id: 'RUL-001', state: 'R' }]),
+    ...files,
+  };
+  for (const k of Object.keys(all)) if (all[k] === undefined) delete all[k];
+  return fakeRepo({ refs, files: all });
+};
+const load = (gh) => policy.loadPolicy({ github: gh, root: ROOT, kinds });
+
+test('POLICY-009: a citation in a declared dependency resolves there, at its pinned tag', async () => {
+  const gh = prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004']);
+  const loaded = await load(gh);
+  assert.deepEqual(loaded.policies[0].rules, ['APPROVE-006', 'dev.steerspec.core:RUL-004']);
+  assert.ok(gh.calls.getContent.includes(`${CORE}/RUL.json`));
+  assert.ok(gh.calls.getRef.includes('SteerSpec/strspc-rules:tags/v1.26.0'));
+});
+
+test('POLICY-009: a prefix naming the realm itself resolves in that realm', async () => {
+  await load(prefixed(['dev.example.app:APPROVE-006']));
+  await assert.rejects(load(prefixed(['dev.example.app:APPROVE-042'])), /rule dev\.example\.app:APPROVE-042 not found in o\/r@main\/rules\/approve\.json/);
+});
+
+test('POLICY-009: a relative dependency source resolves against the manifest', async () => {
+  const gh = prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004'], {
+    'o/r@main/rules/realm.json': manifest([coreDep('./core')]),
+    'o/r@main/rules/core/RUL.json': entity([{ id: 'RUL-004', state: 'D' }]),
+  });
+  await load(gh);
+  assert.ok(gh.calls.getContent.includes('o/r@main/rules/core/RUL.json'));
+  assert.deepEqual(gh.calls.getRef, []);
+});
+
+test('POLICY-009: an unknown realm, or one with no manifest, is refused', async () => {
+  await assert.rejects(load(prefixed(['APPROVE-006', 'dev.other:RUL-004'])),
+    /cites dev\.other:RUL-004: realm dev\.other is neither dev\.example\.app nor a dependency declared in o\/r@main\/rules\/realm\.json/);
+  await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004'], { 'o/r@main/rules/realm.json': undefined })),
+    /no realm manifest at o\/r@main\/rules\/realm\.json/);
+  await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004'], { 'o/r@main/rules/realm.json': '{nope' })),
+    /realm\.json is not valid JSON/);
+  await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004'], { 'o/r@main/rules/realm.json': { dependencies: [{ realm_id: 'dev.steerspec.core' }] } })),
+    /dependency dev\.steerspec\.core in o\/r@main\/rules\/realm\.json has no source/);
+  await assert.rejects(load(prefixed(['APPROVE-006', 'dev.x:RUL-004'], { 'o/r@main/rules/realm.json': { realm: 'x' } })),
+    /realm dev\.x is neither the realm nor a dependency/);
+});
+
+test('POLICY-009: a dependency pinned to a branch is refused', async () => {
+  const refs = ['SteerSpec/strspc-rules:heads/v1.26.0', 'SteerSpec/strspc-rules:tags/v1.26.0'];
+  await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004'], {}, refs)), /names a branch/);
+});
+
+test('POLICY-009: a retired rule of a dependency is refused', async () => {
+  await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-001'])), /dev\.steerspec\.core:RUL-001 is retired/);
+});
+
+test('POLICY-005: a policy citing only dependency rules is refused', async () => {
+  await assert.rejects(load(prefixed(['dev.steerspec.core:RUL-004'])), /cites no rule of its own realm/);
+});
+
+test('POLICY-009: the manifest and each dependency tag are read once; unprefixed policies never read the manifest', async () => {
+  const gh = fakeRepo({
+    refs: ['SteerSpec/strspc-rules:tags/v1.26.0'],
+    files: {
+      [rootKey()]: file([
+        pol('a', { rules: ['APPROVE-006', 'dev.steerspec.core:RUL-004'] }),
+        pol('b', { rules: ['APPROVE-005', 'dev.steerspec.core:RUL-004'] }),
+      ]),
+      ...REALM_FILES,
+      'o/r@main/rules/realm.json': manifest([coreDep()]),
+      [`${CORE}/RUL.json`]: entity([{ id: 'RUL-004', state: 'I' }]),
+    },
+  });
+  await load(gh);
+  assert.equal(gh.calls.getContent.filter((k) => k.endsWith('realm.json')).length, 1);
+  // One ref check: heads/ (a branch would be refused), then tags/.
+  assert.deepEqual(gh.calls.getRef, ['SteerSpec/strspc-rules:heads/v1.26.0', 'SteerSpec/strspc-rules:tags/v1.26.0']);
+
+  const plain = fakeRepo({ files: { [rootKey()]: file([pol('a')]), ...REALM_FILES } });
+  await load(plain);
+  assert.ok(!plain.calls.getContent.some((k) => k.endsWith('realm.json')));
 });
 
 test('POLICY-002: a remote realm pinned to a tag is checked and accepted', async () => {

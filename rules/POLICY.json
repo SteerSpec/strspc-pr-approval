@@ -6,9 +6,9 @@
     "description": "How the action finds, loads and trusts the policy that governs a pull request."
   },
   "rule_set": {
-    "version": "0.1.12",
-    "timestamp": "2026-11-15T17:51:02Z",
-    "hash": "blake3:ba7af1e6fda6c1fc05516fbc724cbbe975c64075073352d9c8263750b5181a52"
+    "version": "0.1.13",
+    "timestamp": "2026-12-11T18:46:45Z",
+    "hash": "blake3:5e42fbbc5dd21ad449305054014885357099bab620a08d1a89779bb737a835e8"
   },
   "rules": [
     {
@@ -81,6 +81,15 @@
       "body": "On a pull request no policy matches, the action MUST take no action beyond withdrawing an approval of its own.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-15",
+      "supersedes": null
+    },
+    {
+      "id": "POLICY-009",
+      "revision": 0,
+      "state": "D",
+      "body": "The action MUST resolve a realm-prefixed rule identifier only in the referenced realm or in a dependency that realm's manifest declares, refusing the policy otherwise.",
+      "added_by": "github:pleberre",
+      "added_at": "2026-12-11",
       "supersedes": null
     }
   ],

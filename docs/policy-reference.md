@@ -11,7 +11,7 @@ extends: [<source>, ...]         # at most 5
 policies:
   - id: release                  # unique, lower-case
     kind: release                # promotion | release | sync-back | pin | template-sync | custom
-    rules: [APPROVE-006]         # realm rule IDs this policy enforces (at least one)
+    rules: [APPROVE-006]         # realm rule IDs this policy enforces (at least one of its own realm)
     description: free text
     match: {...}                 # which PRs this policy is for
     require: {...}               # extra conditions (tightening only)
@@ -31,6 +31,17 @@ than 3 or with a cycle are refused (POLICY-003).
 Each policy cites the prose rules it enforces. At load time every cited ID must exist, not withdrawn,
 in the realm its own file names (`<realm>/<ENTITY>.json`). Reviews, logs and the `reason` output quote
 them (POLICY-007). The realm is the human-readable contract; the policy is its executable form.
+
+An ID may carry a realm prefix, such as `dev.steerspec.core:RUL-004`, to cite a rule of a realm the
+file's realm depends on. The prefix is looked up in the realm's manifest (`<realm>/realm.json`): its
+own `realm.id` resolves in the realm itself, and a `dependencies[].realm_id` resolves at that
+dependency's `source`, which must pin a tag or a full commit SHA. Only direct dependencies count. A
+prefix the manifest does not declare refuses the policy; it is never looked up in the file's own
+realm (POLICY-009). Each policy still cites at least one rule of its own realm (POLICY-005).
+
+```yaml
+rules: [APPROVE-005, dev.steerspec.core:RUL-004]
+```
 
 ## Order
 

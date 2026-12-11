@@ -27,9 +27,14 @@ for the merge method that ruleset allows — the action already refuses to merge
 ## 2. The caller workflow
 
 Copy [`templates/pr-approval.yml`](../templates/pr-approval.yml) to `.github/workflows/pr-approval.yml`
-and list every workflow that gates PRs under `workflow_run.workflows`. Its `schedule:` and
-`workflow_dispatch:` triggers start the hourly [sweep](how-it-works.md#the-sweep), the fallback for a
-PR whose own event never arrived; delete `schedule:` to keep only the manual run.
+and list every workflow that gates PRs under `workflow_run.workflows`: a check whose workflow is
+not listed waits for a later event or the next sweep. Its `schedule:` and `workflow_dispatch:` triggers
+start the hourly [sweep](how-it-works.md#the-sweep), the fallback for a PR whose own event never
+arrived; delete `schedule:` to keep only the manual run.
+
+The template runs `@v1`. Since the step holds `PR_APPROVAL_BOT_TOKEN`, consider pinning the action to
+a release's commit SHA instead (`@<sha> # vX.Y.Z`), so a moved tag cannot change the code that
+approves. Then pin `extends:` in the policy to the same release (next section).
 
 ## 3. The policy
 
@@ -40,6 +45,15 @@ The shortest useful one extends the SteerSpec preset:
 version: 1
 extends:
   - github://SteerSpec/strspc-pr-approval@v1/presets/steerspec.yml
+```
+
+`@v1` follows the latest v1 release, like a caller that runs `@v1`. A caller pinned to a release
+should extend that release's preset, by the same commit SHA: a preset key the pinned action does not
+know makes it reject the whole policy, and a tag can be moved.
+
+```yaml
+extends:
+  - github://SteerSpec/strspc-pr-approval@<sha>/presets/steerspec.yml # vX.Y.Z
 ```
 
 To use your organisation's own rules, keep them in a central repository with a realm and a policy,
@@ -101,6 +115,23 @@ A secret it cannot list, or an organization variable it cannot read, counts as a
 Writes go in an order where every state in between is safe: strspc-pr-review's routing first,
 dry-run off last. A write that fails puts back itself (it may have landed) and the ones before it. `live` without `--merge`
 leaves merging off, even if `STRSPC_PR_APPROVAL_MERGE` was true.
+
+In practice, a repository goes through it in this order:
+
+1. **Set dry-run before the caller lands.** The caller runs from the default branch as soon as it
+   merges, and with `STRSPC_PR_APPROVAL_DRY_RUN` unset the action is live there. The `dry-run`
+   stage refuses while the caller is not on the default branch, so set the variable directly while
+   the PR that adds the caller and policy is still open:
+   `gh variable set STRSPC_PR_APPROVAL_DRY_RUN -R Owner/repo --body true`. Once it has merged,
+   `dry-run` (without `--apply`) confirms the caller is wired and has nothing left to write.
+2. **Merge the first promotion by hand.** The policy reaches `main` with it, so pr-approval skips
+   it ("no .strspc/pr-approval.yml on main").
+3. **`live`** once a run has logged a decision on a PR into `main`. Every push to a PR adds runs, so
+   when the evidence is older than the last 40, pass `--runs 200`.
+4. **`exclude`**, which needs strspc-pr-review v1.14.0 or later in the caller.
+
+Once a release PR is due, merge nothing into `develop` until it has merged: a release waits while
+`develop` holds a commit `main` does not have ("promote first").
 
 Before writing, it saves the repository's `STRSPC_PR_APPROVAL_*` and `STRSPC_PR_AUTO_APPROVE_*` variables to a new
 file under `~/.local/state/strspc-pr-approval/rollout/`; `rollback --from` puts them back. It needs

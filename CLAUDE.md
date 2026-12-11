@@ -136,6 +136,9 @@ Everything is API calls; the action never checks out PR code.
   every read uses `github-token`. Never merge with `GITHUB_TOKEN`: it starts no workflow, so
   release-please would never run after a promotion.
 - `docs.test.js` fails if `docs/inputs.md` drifts from `action.yml`.
+- The beads git hooks run through husky: `.husky/<hook>` calls `.beads/hooks/<hook>`.
+  `bd hooks install --beads` refreshes those shims but also repoints `core.hooksPath` to
+  `.beads/hooks`, which skips husky and commitlint; run `git config core.hooksPath .husky/_` after it.
 - `AGENTS.md` is a symlink to this file. `CLAUDE.md` must stay a regular file: SteerSpec Sync
   rewrites it in place.
 

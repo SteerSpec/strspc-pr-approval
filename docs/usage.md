@@ -119,9 +119,11 @@ leaves merging off, even if `STRSPC_PR_APPROVAL_MERGE` was true.
 In practice, a repository goes through it in this order:
 
 1. **Set dry-run before the caller lands.** The caller runs from the default branch as soon as it
-   merges, and with `STRSPC_PR_APPROVAL_DRY_RUN` unset the action is live there. Run
-   `dry-run --apply` while the PR that adds the caller and policy is still open; the stage only
-   notes the missing caller.
+   merges, and with `STRSPC_PR_APPROVAL_DRY_RUN` unset the action is live there. The `dry-run`
+   stage refuses while the caller is not on the default branch, so set the variable directly while
+   the PR that adds the caller and policy is still open:
+   `gh variable set STRSPC_PR_APPROVAL_DRY_RUN -R Owner/repo --body true`. Once it has merged,
+   `dry-run` (without `--apply`) confirms the caller is wired and has nothing left to write.
 2. **Merge the first promotion by hand.** The policy reaches `main` with it, so pr-approval skips
    it ("no .strspc/pr-approval.yml on main").
 3. **`live`** once a run has logged a decision on a PR into `main`. Every push to a PR adds runs, so

@@ -28,8 +28,10 @@ gating workflow names. Pin the action to a release's commit SHA (`@<sha> # vX.Y.
 `STRSPC_PR_APPROVAL_MERGE`. Secret: `PR_APPROVAL_BOT_TOKEN`; the approving account's token must be
 granted the new repository, or approvals fail with 403.
 
-Before the caller PR merges, run `scripts/rollout.sh <owner>/<repo> dry-run --apply` from a
-checkout of this action: the caller is live as soon as it lands on the default branch.
+Before the caller PR merges, set `gh variable set STRSPC_PR_APPROVAL_DRY_RUN -R <owner>/<repo> --body true`:
+the caller is live as soon as it lands on the default branch, and `scripts/rollout.sh … dry-run`
+refuses until the caller is there. After the merge, `scripts/rollout.sh <owner>/<repo> dry-run`
+confirms the caller is wired.
 
 ## 3. Policy
 
@@ -60,6 +62,7 @@ be backtested yet). Then follow `docs/usage.md` §4:
 ```bash
 scripts/rollout.sh <owner>/<repo> status
 # the first promotion carrying the policy to main is merged by hand
-scripts/rollout.sh <owner>/<repo> live [--merge] --apply   # after a dry-run decision into main
+scripts/rollout.sh <owner>/<repo> live --apply           # after a dry-run decision into main
+scripts/rollout.sh <owner>/<repo> live --merge --apply   # the same, when a policy merges
 scripts/rollout.sh <owner>/<repo> exclude --apply          # strspc-pr-review v1.14.0+
 ```

@@ -97,7 +97,7 @@ node scripts/backtest.js --repo SteerSpec/strspc-sync --since 2026-09-01   # dry
 scripts/rollout.sh SteerSpec/strspc-sync status    # rollout stage of a repo; dry-run|live|exclude|rollback, --apply to write
 ```
 
-`npm run lint` shells out to `actionlint` and `strspc` — install them separately.
+`npm run lint` shells out to `actionlint`, `shellcheck` and `strspc` — install them separately.
 
 ## Architecture Overview
 
@@ -124,6 +124,12 @@ Everything is API calls; the action never checks out PR code.
   change in the scripts goes with a rule change. Edit only through the `strspc` CLI, with a
   `chore(rules):` title.
 - `vendor/js-yaml/` — js-yaml 4.1.0 (MIT), vendored because a composite action has no install step.
+- `scripts/rollout.sh` — moves a repository through the rollout stages (dry-run, live, exclude,
+  rollback) by editing its Actions variables; prints the plan and writes only with `--apply`.
+- `scripts/backtest.js` — replays the decision over a repository's PR history, writing nothing.
+- `skills/` — Claude Code skills (setup, diagnose, caller-sync).
+- `e2e/pr-approval/` — end-to-end suite (`scenarios.json`, `run.sh`, `lib.sh`, `sandbox.sh`), run by
+  `.github/workflows/e2e.yml`.
 
 ## Conventions & Patterns
 
@@ -136,6 +142,9 @@ Everything is API calls; the action never checks out PR code.
   every read uses `github-token`. Never merge with `GITHUB_TOKEN`: it starts no workflow, so
   release-please would never run after a promotion.
 - `docs.test.js` fails if `docs/inputs.md` drifts from `action.yml`.
+- The beads git hooks run through husky: `.husky/<hook>` calls `.beads/hooks/<hook>`.
+  `bd hooks install --beads` refreshes those shims but also repoints `core.hooksPath` to
+  `.beads/hooks`, which skips husky and commitlint; run `git config core.hooksPath .husky/_` after it.
 - `AGENTS.md` is a symlink to this file. `CLAUDE.md` must stay a regular file: SteerSpec Sync
   rewrites it in place.
 

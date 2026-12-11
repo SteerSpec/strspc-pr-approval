@@ -36,8 +36,8 @@ approval that could not be withdrawn fail the job.
 strspc-pr-review approves PRs once Copilot's review is clean. Copilot does not review PRs into
 `main`, and bot housekeeping PRs are proven by who wrote them and what they touch, so those are this
 action's; Copilot's review of a housekeeping PR can still veto it (below). To keep the two from
-acting on the same PR, give strspc-pr-review `exclude-heads`/`exclude-bases` matching the policies
-here (or keep its `base-branch` to `develop` and the bot heads out of it), and unset its deprecated
+acting on the same PR, give strspc-pr-review (v1.14.0 or later) `exclude-heads`/`exclude-bases`
+matching the policies here (or keep its `base-branch` to `develop` and the bot heads out of it), and unset its deprecated
 `promotion-branches`, `release-branches` and `release-author`.
 
 The two also run on the same events, so each finds the other's job still running. This action

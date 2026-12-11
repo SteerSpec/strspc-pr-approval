@@ -42,7 +42,8 @@ policies:
   - id: release
     kind: release
     rules: [APPROVE-006]
-    match: { base: main, authors: ['steerspec-sync[bot]'] }
+    match: { base: main }
+    options: { author: steerspec-sync[bot] }
     merge: { enabled: true }
 ```
 
@@ -53,7 +54,7 @@ for every field.
 
 | Page | What it covers |
 |---|---|
-| [Usage](docs/usage.md) | Accounts, tokens, the caller workflow, the first policy, dry-run rollout |
+| [Usage](docs/usage.md) | Accounts, tokens, the caller workflow, the first policy, the rollout with `scripts/rollout.sh` |
 | [Policy reference](docs/policy-reference.md) | Every field, the kinds and what each proves |
 | [How it works](docs/how-it-works.md) | The decision sequence, and living next to strspc-pr-review |
 | [Merging](docs/merging.md) | When and how it merges, and the release train |

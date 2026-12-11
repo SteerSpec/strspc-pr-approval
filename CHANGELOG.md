@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.3](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.2...v1.4.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* **action:** shorten the description to fit the Marketplace limit ([#70](https://github.com/SteerSpec/strspc-pr-approval/issues/70)) ([c825f1c](https://github.com/SteerSpec/strspc-pr-approval/commit/c825f1ccf4249b8a826de99b139ea8ed6eb05b1c))
+* **backtest:** mark local sources with a name GitHub cannot have ([#68](https://github.com/SteerSpec/strspc-pr-approval/issues/68)) ([1f23df4](https://github.com/SteerSpec/strspc-pr-approval/commit/1f23df41cadf71bd9f56cc86b9fa0f868e8e6950))
+* **backtest:** read a remote extends from GitHub at its pinned ref ([#67](https://github.com/SteerSpec/strspc-pr-approval/issues/67)) ([cfa1356](https://github.com/SteerSpec/strspc-pr-approval/commit/cfa1356919f0d8012d57639368eb8c84c3b8a309))
+* **e2e:** feed the scenario-name check from a here-string ([#66](https://github.com/SteerSpec/strspc-pr-approval/issues/66)) ([f4cfb86](https://github.com/SteerSpec/strspc-pr-approval/commit/f4cfb86f90526f3a1061c785b02a8d61d4ff06ca))
+
 ## [1.4.2](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.1...v1.4.2) (2026-12-11)
 
 

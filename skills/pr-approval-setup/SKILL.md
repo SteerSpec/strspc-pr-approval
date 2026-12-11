@@ -56,8 +56,9 @@ node -e "const p=require('<path-to-action>/scripts/pr-approval/policy.js');const
 ## 4. Prove it, then go live
 
 `node scripts/backtest.js --repo <owner>/<repo> --since <date> --policy presets/steerspec.yml` from
-a checkout of this action (`--policy` takes a local file; a policy whose `extends:` is remote cannot
-be backtested yet). Then follow `docs/usage.md` §4:
+a checkout of this action. `--policy` takes a local file, such as the repository's own
+`.strspc/pr-approval.yml`; a remote `extends:` in it, and that file's realm, are read from GitHub at
+the pinned tag or SHA, and a branch is refused as in the action. Then follow `docs/usage.md` §4:
 
 ```bash
 scripts/rollout.sh <owner>/<repo> status

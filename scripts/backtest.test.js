@@ -13,8 +13,8 @@ const REMOTE = 'github://Acme/presets@v1/presets/steerspec.yml';
 
 const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
 
-// A GitHub client that knows the given refs of Acme/presets and serves that
-// repository's files from this checkout, recording every call.
+// A GitHub client that knows the given refs and serves every repository's
+// files from this checkout, recording every call.
 function stubGithub(refs) {
   const calls = [];
   return {
@@ -58,6 +58,15 @@ test('a remote extends pinned to a tag is read from GitHub at that tag', async (
   for (const a of reads) assert.deepEqual([a.owner, a.repo, a.ref], ['Acme', 'presets', 'v1']);
   // The remote file's relative realm is read from the same repository and tag.
   assert.ok(reads.some((a) => a.path.startsWith('rules/')));
+});
+
+test('a remote extends of a repository named local/local is still read from GitHub', async () => {
+  const { dir, file } = rootExtending('github://local/local@v1/presets/steerspec.yml');
+  const github = stubGithub(['tags/v1']);
+  await loadLocalPolicy(file, github, { repoRoot: dir });
+  const reads = github.calls.filter(([m]) => m === 'getContent').map(([, a]) => a);
+  assert.ok(reads.length > 0);
+  for (const a of reads) assert.deepEqual([a.owner, a.repo, a.ref], ['local', 'local', 'v1']);
 });
 
 test('a remote extends pinned to a branch is refused', async () => {

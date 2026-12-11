@@ -45,7 +45,7 @@ on:
   # by its `name:`. Whichever finishes last is the run that sees every check
   # complete, so a workflow left out is a PR that is never re-evaluated.
   workflow_run:
-    workflows: ['CI']
+    workflows: ['CI', 'E2E']
     types: [completed]
   # THE SWEEP: the fallback for an event that never arrives. The run that
   # Copilot's review starts is held at 'action_required', and CI's workflow_run

@@ -54,7 +54,9 @@ function parseSource(source, from) {
   return { owner: from.owner, repo: from.repo, ref: from.ref, path: p, remote: from.remote, refChecked: from.refChecked };
 }
 
-const sourceKey = (s) => `${s.owner}/${s.repo}@${s.ref}/${s.path}`.toLowerCase();
+// Owner and repo are case-insensitive on GitHub; a ref and a path are not, so
+// v1 and V1, or APPROVE.json and approve.json, are different files.
+const sourceKey = (s) => `${s.owner.toLowerCase()}/${s.repo.toLowerCase()}@${s.ref}/${s.path}`;
 
 // POLICY-002: a full SHA, or a ref that exists as a tag and not as a branch.
 async function assertImmutableRef({ github, owner, repo, ref }) {

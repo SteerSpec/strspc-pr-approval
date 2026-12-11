@@ -65,12 +65,17 @@ function readOnly(octokit) {
   return octokit;
 }
 
-// Loads the local policy file. The root and its relative sources (owner and
-// repo 'local') are read from disk under `repoRoot`; any other source is a
-// remote extends or realm, and goes to `github` (the read-only client).
+// Owner and repository of the local root, inherited by its relative sources.
+// Parentheses are not valid in a GitHub name, so no github:// source can
+// spell them; 'local/local' could be a real repository.
+const LOCAL = '(local)';
+
+// Loads the local policy file. The root and its relative sources are read from
+// disk under `repoRoot`; any other source is a remote extends or realm, and
+// goes to `github` (the read-only client).
 async function loadLocalPolicy(file, github, { repoRoot = path.resolve(__dirname, '..') } = {}) {
   const root = path.resolve(file);
-  const isLocal = ({ owner, repo }) => owner === 'local' && repo === 'local';
+  const isLocal = ({ owner, repo }) => owner === LOCAL && repo === LOCAL;
   const notFound = () => { const e = new Error('Not Found'); e.status = 404; return e; };
   const routed = {
     rest: {
@@ -97,7 +102,7 @@ async function loadLocalPolicy(file, github, { repoRoot = path.resolve(__dirname
     github: routed,
     policyGithub: routed,
     kinds,
-    root: { owner: 'local', repo: 'local', ref: 'local', path: rel, remote: false },
+    root: { owner: LOCAL, repo: LOCAL, ref: 'local', path: rel, remote: false },
   });
 }
 

@@ -82,7 +82,10 @@ jobs:
         }}
       cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
     # The fork guard is REQUIRED: under pull_request_target a fork PR would
-    # otherwise run with your secrets. The actor guard stops the bot's own
+    # otherwise run with your secrets. Every PR branch carries one: the head repo
+    # must be this repo, or for check_run the PR's head repo id must equal its
+    # base repo id (check_run.pull_requests is normally empty for a fork head,
+    # but the guard does not rely on that; the action rejects a fork PR too). The actor guard stops the bot's own
     # review from re-triggering this job; keep it identical to bot-login below.
     # Every workflow_run conclusion but skipped re-enters: a check that fails on
     # an approved head must reach the action so it can withdraw the approval.
@@ -106,7 +109,8 @@ jobs:
       ) || (
         github.event_name == 'check_run' &&
         github.event.check_run.name != 'strspc-pr-approval' &&
-        github.event.check_run.pull_requests[0] != null
+        github.event.check_run.pull_requests[0] != null &&
+        github.event.check_run.pull_requests[0].head.repo.id == github.event.check_run.pull_requests[0].base.repo.id
       ) || (
         github.event_name == 'workflow_run' &&
         github.event.workflow_run.conclusion != 'skipped' &&

@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.4.2](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.1...v1.4.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **rollout:** do not read gh's 404 body as the file ([#56](https://github.com/SteerSpec/strspc-pr-approval/issues/56)) ([3cb82b5](https://github.com/SteerSpec/strspc-pr-approval/commit/3cb82b56348a16aa1419302b30e812d166504a09))
+* **template:** guard the check_run path against fork PRs, and pin our preset to its commit ([#57](https://github.com/SteerSpec/strspc-pr-approval/issues/57)) ([fb5baa9](https://github.com/SteerSpec/strspc-pr-approval/commit/fb5baa97c8dae070e1e192a47cc73cc8a650886e))
+
+## [1.4.1](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.0...v1.4.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **release:** move the major tag whenever it lags the latest release ([#49](https://github.com/SteerSpec/strspc-pr-approval/issues/49)) ([beabea5](https://github.com/SteerSpec/strspc-pr-approval/commit/beabea51a83f54d7c0df6d638e931e4e7a563fe8))
+
+## [1.4.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.3.0...v1.4.0) (2026-12-03)
+
+
+### Features
+
+* **preset:** trust pleberre's merges on promotions ([#45](https://github.com/SteerSpec/strspc-pr-approval/issues/45)) ([0f2d535](https://github.com/SteerSpec/strspc-pr-approval/commit/0f2d53581be65f028e3071fe73beb27a92582a7b))
+
+## [1.3.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.2.0...v1.3.0) (2026-12-03)
+
+
+### Features
+
+* **promotion:** accept a trusted merger's merge in place of an approval ([#40](https://github.com/SteerSpec/strspc-pr-approval/issues/40)) ([2e9c009](https://github.com/SteerSpec/strspc-pr-approval/commit/2e9c00913e19a0111ef80f60c601520067d179bf))
+
+
+### Bug Fixes
+
+* **checks:** ignore this job's runs from the default branch's workflow copy ([#39](https://github.com/SteerSpec/strspc-pr-approval/issues/39)) ([69c201d](https://github.com/SteerSpec/strspc-pr-approval/commit/69c201d7d347618150b7d4399582fbbc9ce3ae56))
+
 ## [1.2.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.1.0...v1.2.0) (2026-11-26)
 
 

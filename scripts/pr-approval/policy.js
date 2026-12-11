@@ -254,7 +254,9 @@ async function makeRuleResolver({ github, cache = new Map() }) {
     if (!dep) return { problem: `realm ${prefix} is neither ${ownId || 'the realm'} nor a dependency declared in ${key}` };
     if (typeof dep.source !== 'string') return { problem: `dependency ${prefix} in ${key} has no source` };
     const source = parseSource(dep.source, manifestFile);
-    if (source.remote && !source.refChecked && !sameRepoAndRef(source, realmSource)) {
+    // Every remote dependency is checked, even one in the realm's own
+    // repository and ref: a same-repository dependency is spelt relative.
+    if (source.remote && !source.refChecked) {
       const refKey = `${source.owner}/${source.repo}@${source.ref}`.toLowerCase();
       if (!checkedRefs.has(refKey)) {
         await assertImmutableRef({ github, owner: source.owner, repo: source.repo, ref: source.ref });

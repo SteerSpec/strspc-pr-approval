@@ -436,6 +436,14 @@ test('POLICY-009: a dependency pinned to a branch is refused', async () => {
   await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004'], {}, refs)), /names a branch/);
 });
 
+test('POLICY-009: a remote dependency is ref-checked even in the realm\'s own repository and ref', async () => {
+  const gh = prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004'], {
+    'o/r@main/rules/realm.json': manifest([coreDep('github://o/r@main/rules/core')]),
+    'o/r@main/rules/core/RUL.json': entity([{ id: 'RUL-004', state: 'D' }]),
+  }, ['o/r:heads/main']);
+  await assert.rejects(load(gh), /o\/r@main names a branch/);
+});
+
 test('POLICY-009: a retired rule of a dependency is refused', async () => {
   await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-001'])), /dev\.steerspec\.core:RUL-001 is retired/);
 });

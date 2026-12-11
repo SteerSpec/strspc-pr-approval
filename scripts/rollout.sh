@@ -162,15 +162,18 @@ source_of() {
 # Any other failure stops the run: an unreadable file is not a missing one. It
 # exits 3, which read_into passes on from inside a command substitution.
 file_at() { # repo, path, ref
-  local err rc=0
-  err=$(mktemp)
-  ghr api -H 'Accept: application/vnd.github.raw' "repos/$1/contents/$2?ref=$3" 2>"$err" || rc=$?
+  local out err rc=0
+  out=$(mktemp) err=$(mktemp)
+  ghr api -H 'Accept: application/vnd.github.raw' "repos/$1/contents/$2?ref=$3" >"$out" 2>"$err" || rc=$?
   if ((rc != 0)) && ! grep -q 'HTTP 404' "$err"; then
-    cat "$err" >&2; rm -f "$err"
+    cat "$err" >&2; rm -f "$out" "$err"
     printf 'error: cannot read %s at %s in %s\n' "$2" "$3" "$1" >&2
     exit 3
   fi
-  rm -f "$err"
+  # On an error gh prints the response body ({"message":"Not Found",...}) to
+  # stdout: that is not the file.
+  ((rc == 0)) && cat "$out"
+  rm -f "$out" "$err"
   return "$rc"
 }
 # file_at into a variable: empty, and status 1, when the file does not exist.

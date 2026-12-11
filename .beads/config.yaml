@@ -74,6 +74,5 @@
 sync:
     remote: "git+https://github.com/SteerSpec/strspc-pr-approval.git"
 
-sync.remote: "git+https://github.com/SteerSpec/strspc-pr-approval.git"
 dolt:
     auto-commit: "on"

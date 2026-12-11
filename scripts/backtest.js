@@ -9,7 +9,9 @@
 //
 // The policy is read from a LOCAL file (default presets/steerspec.yml), with
 // relative extends and the realm resolved on disk, so a repository that has no
-// policy yet can be measured. Each merged or open PR is evaluated as if it were
+// policy yet can be measured. A remote extends (github://Owner/repo@tag/...)
+// and anything it names relatively, its realm included, is read from GitHub at
+// the pinned ref, which must be a tag or a full SHA, as in the action. Each merged or open PR is evaluated as if it were
 // open at its head: the tip check, the re-reads and every write are skipped.
 //
 // Not replayable, and reported as such: a release policy's `source` check reads
@@ -63,27 +65,37 @@ function readOnly(octokit) {
   return octokit;
 }
 
-// Loads the local policy file with relative sources read from disk.
-async function loadLocalPolicy(file) {
+// Loads the local policy file. The root and its relative sources (owner and
+// repo 'local') are read from disk under `repoRoot`; any other source is a
+// remote extends or realm, and goes to `github` (the read-only client).
+async function loadLocalPolicy(file, github, { repoRoot = path.resolve(__dirname, '..') } = {}) {
   const root = path.resolve(file);
-  const repoRoot = path.resolve(__dirname, '..');
-  const fakeGithub = {
+  const isLocal = ({ owner, repo }) => owner === 'local' && repo === 'local';
+  const notFound = () => { const e = new Error('Not Found'); e.status = 404; return e; };
+  const routed = {
     rest: {
       repos: {
-        getContent: async ({ path: p }) => {
-          const abs = path.join(repoRoot, p);
-          if (!fs.existsSync(abs)) { const e = new Error('Not Found'); e.status = 404; throw e; }
+        getContent: async (args) => {
+          if (!isLocal(args)) return github.rest.repos.getContent(args);
+          const abs = path.join(repoRoot, args.path);
+          if (!fs.existsSync(abs)) throw notFound();
           const content = fs.readFileSync(abs);
           return { data: { type: 'file', size: content.length, encoding: 'base64', content: content.toString('base64') } };
         },
       },
-      git: { getRef: async () => ({ data: {} }) },
+      git: {
+        // A local source is never ref-checked; refuse rather than pretend it exists.
+        getRef: async (args) => {
+          if (isLocal(args)) throw notFound();
+          return github.rest.git.getRef(args);
+        },
+      },
     },
   };
   const rel = path.relative(repoRoot, root).split(path.sep).join('/');
   return policyLib.loadPolicy({
-    github: fakeGithub,
-    policyGithub: fakeGithub,
+    github: routed,
+    policyGithub: routed,
     kinds,
     root: { owner: 'local', repo: 'local', ref: 'local', path: rel, remote: false },
   });
@@ -96,7 +108,7 @@ async function main() {
   const github = readOnly(getOctokit(token(), { retry: { enabled: true, retries: 3 } }));
   const [owner, repo] = args.repo.split('/');
 
-  const loaded = await loadLocalPolicy(args.policy);
+  const loaded = await loadLocalPolicy(args.policy, github);
   if (!loaded) throw new Error(`${args.policy} not found`);
   // Not replayable: see the header.
   const policies = loaded.policies.map((p) => (p.kind === 'release' && p.options && p.options.source

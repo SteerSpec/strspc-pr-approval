@@ -19,6 +19,8 @@ const args = process.argv.slice(2);
 const save = () => fs.writeFileSync(file, JSON.stringify(state));
 const out = (v) => { process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v)); process.exit(0); };
 const fail = (msg) => { process.stderr.write(msg + '\\n'); process.exit(1); };
+// Like gh, an HTTP error also prints the response body to stdout.
+const notFound = () => { process.stdout.write('{"message":"Not Found","status":"404"}'); fail('gh: Not Found (HTTP 404)'); };
 const flag = (name) => args[args.indexOf(name) + 1];
 const vars = (m) => ({ variables: Object.entries(m).map(([name, value]) => ({ name, value })) });
 
@@ -60,7 +62,7 @@ if (args[0] === 'api') {
     const key = m[1] + '@' + ref + ':' + m[2];
     if (state.file_errors && key in state.file_errors) fail(state.file_errors[key]);
     if (key in state.files) out(state.files[key]);
-    fail('HTTP 404: Not Found');
+    notFound();
   }
   fail('stub: unknown endpoint ' + endpoint);
 }
@@ -639,4 +641,14 @@ test('restoring a failed set of an unset variable is quiet about the 404', () =>
   assert.equal(r.code, 1);
   assert.deepEqual(t.read().repo_vars, dogfood().repo_vars);
   assert.doesNotMatch(r.err, /use rollback/);
+});
+
+test('a missing caller is not started, even though gh prints a 404 body', () => {
+  const s = dogfood();
+  delete s.files[`${REPO}@develop:.github/workflows/pr-approval.yml`];
+  delete s.repo_vars.STRSPC_PR_APPROVAL_DRY_RUN;
+  const r = setup(s).run('status');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /pr-approval caller\s+none on develop/);
+  assert.match(r.out, /stage: not started/);
 });

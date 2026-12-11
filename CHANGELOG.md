@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.2](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.1...v1.4.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **rollout:** do not read gh's 404 body as the file ([#56](https://github.com/SteerSpec/strspc-pr-approval/issues/56)) ([3cb82b5](https://github.com/SteerSpec/strspc-pr-approval/commit/3cb82b56348a16aa1419302b30e812d166504a09))
+* **template:** guard the check_run path against fork PRs, and pin our preset to its commit ([#57](https://github.com/SteerSpec/strspc-pr-approval/issues/57)) ([fb5baa9](https://github.com/SteerSpec/strspc-pr-approval/commit/fb5baa97c8dae070e1e192a47cc73cc8a650886e))
+
 ## [1.4.1](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.0...v1.4.1) (2026-12-10)
 
 

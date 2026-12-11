@@ -88,6 +88,42 @@ test('a local policy and its relative realm are read from disk only', async () =
   assert.deepEqual(github.calls, []);
 });
 
+test('a local realm\'s remote dependency is read from GitHub at its pinned tag', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backtest-'));
+  fs.mkdirSync(path.join(dir, 'rules'));
+  fs.writeFileSync(path.join(dir, 'policy.yml'), [
+    'version: 1',
+    'realm: ./rules',
+    'policies:',
+    '  - id: promotion',
+    '    kind: promotion',
+    '    rules: [APPROVE-005, dev.steerspec.core:RUL-004]',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(path.join(dir, 'rules/realm.json'), JSON.stringify({
+    realm: { id: 'dev.example.app' },
+    dependencies: [{ realm_id: 'dev.steerspec.core', source: 'github://Acme/rules@v1/rules/core' }],
+  }));
+  fs.writeFileSync(path.join(dir, 'rules/APPROVE.json'), JSON.stringify({ rules: [{ id: 'APPROVE-005', state: 'D' }] }));
+  const remote = JSON.stringify({ rules: [{ id: 'RUL-004', state: 'I' }] });
+  const calls = [];
+  const github = {
+    rest: {
+      repos: {
+        getContent: async (args) => {
+          calls.push(`${args.owner}/${args.repo}@${args.ref}/${args.path}`);
+          if (args.path !== 'rules/core/RUL.json') throw notFound();
+          return { data: { type: 'file', size: remote.length, encoding: 'utf8', content: remote } };
+        },
+      },
+      git: { getRef: async ({ ref }) => { if (ref !== 'tags/v1') throw notFound(); return { data: {} }; } },
+    },
+  };
+  const loaded = await loadLocalPolicy(path.join(dir, 'policy.yml'), github, { repoRoot: dir });
+  assert.deepEqual(loaded.policies[0].rules, ['APPROVE-005', 'dev.steerspec.core:RUL-004']);
+  assert.deepEqual(calls, ['Acme/rules@v1/rules/core/RUL.json']);
+});
+
 test('a missing local policy loads as nothing', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backtest-'));
   assert.equal(await loadLocalPolicy(path.join(dir, 'none.yml'), stubGithub([]), { repoRoot: dir }), null);

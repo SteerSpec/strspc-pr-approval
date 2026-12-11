@@ -185,11 +185,8 @@ function validatePolicyFile(doc, where, kinds) {
     if (!isStringList(p.rules) || p.rules.length === 0) errors.push(`${w}.rules: must cite at least one realm rule ID (POLICY-005)`);
     else {
       for (const r of p.rules) {
-        const m = RULE_ID_RE.exec(r);
-        if (!m) errors.push(`${w}.rules: '${r}' is not a rule ID such as APPROVE-006`);
-        // v1 resolves IDs in the policy file's own realm only; a realm prefix
-        // would silently be looked up in the wrong place.
-        else if (m[1]) errors.push(`${w}.rules: '${r}' names realm ${m[1]}; cite rules of the realm this file names, without a prefix`);
+        // A realm prefix is resolved at load time, against the realm's manifest.
+        if (!RULE_ID_RE.test(r)) errors.push(`${w}.rules: '${r}' is not a rule ID such as APPROVE-006`);
       }
     }
     if ('description' in p && typeof p.description !== 'string') errors.push(`${w}.description: must be a string`);
@@ -215,15 +212,20 @@ function validatePolicyFile(doc, where, kinds) {
 }
 
 // ---------------------------------------------------------------------------
-// Realm citations (POLICY-005): every cited rule must exist in the realm the
-// policy's own file names, and must not be withdrawn. An entity file is read
+// Realm citations (POLICY-005): every cited rule must exist, and must not be
+// withdrawn, in the realm the policy's own file names. A realm-prefixed ID
+// (realm.id:ENTITY-NNN) resolves in that realm when the prefix is its own id,
+// or in one of its direct dependencies, read from its realm.json (POLICY-009).
+// Each policy still needs one citation in its own realm. Every file is read
 // once per run.
 
+const sameRepoAndRef = (a, b) => a.owner.toLowerCase() === b.owner.toLowerCase() &&
+  a.repo.toLowerCase() === b.repo.toLowerCase() && a.ref === b.ref;
+
 async function makeRuleResolver({ github, cache = new Map() }) {
-  return async function ruleExists(realmSource, ruleId) {
-    const m = RULE_ID_RE.exec(ruleId);
-    const entity = m[2];
-    const file = { ...realmSource, path: path.posix.join(realmSource.path, `${entity}.json`) };
+  const checkedRefs = new Set();
+
+  async function readJson(file) {
     const key = sourceKey(file);
     if (!cache.has(key)) {
       const text = await fetchText({ github, ...file });
@@ -233,13 +235,54 @@ async function makeRuleResolver({ github, cache = new Map() }) {
       }
       cache.set(key, doc);
     }
-    const doc = cache.get(key);
-    if (!doc) return `entity ${entity} not found at ${key}`;
+    return cache.get(key);
+  }
+
+  // The realm a prefix names, as { source, own } or { problem }. Never falls
+  // back to the file's own realm: an ID looked up in the wrong realm could
+  // exist there by chance.
+  async function realmFor(realmSource, prefix) {
+    if (!prefix) return { source: realmSource, own: true };
+    const manifestFile = { ...realmSource, path: path.posix.join(realmSource.path, 'realm.json') };
+    const key = sourceKey(manifestFile);
+    const manifest = await readJson(manifestFile);
+    if (!isPlainObject(manifest)) return { problem: `realm ${prefix} cannot be resolved: no realm manifest at ${key}` };
+    const ownId = isPlainObject(manifest.realm) ? manifest.realm.id : undefined;
+    if (prefix === ownId) return { source: realmSource, own: true };
+    const deps = Array.isArray(manifest.dependencies) ? manifest.dependencies : [];
+    const dep = deps.find((d) => isPlainObject(d) && d.realm_id === prefix);
+    if (!dep) return { problem: `realm ${prefix} is neither ${ownId || 'the realm'} nor a dependency declared in ${key}` };
+    if (typeof dep.source !== 'string') return { problem: `dependency ${prefix} in ${key} has no source` };
+    const source = parseSource(dep.source, manifestFile);
+    // Every remote dependency is checked, even one in the realm's own
+    // repository and ref: a same-repository dependency is spelt relative.
+    if (source.remote && !source.refChecked) {
+      const refKey = `${source.owner}/${source.repo}@${source.ref}`.toLowerCase();
+      if (!checkedRefs.has(refKey)) {
+        await assertImmutableRef({ github, owner: source.owner, repo: source.repo, ref: source.ref });
+        checkedRefs.add(refKey);
+      }
+    }
+    return { source, own: false };
+  }
+
+  // Returns { problem, own }: problem is null when the rule resolves; own says
+  // whether it resolved in the file's own realm.
+  return async function checkRule(realmSource, ruleId) {
+    const m = RULE_ID_RE.exec(ruleId);
+    const realm = await realmFor(realmSource, m[1]);
+    if (realm.problem) return { problem: realm.problem, own: false };
+    const entity = m[2];
+    const file = { ...realm.source, path: path.posix.join(realm.source.path, `${entity}.json`) };
+    const key = sourceKey(file);
+    const doc = await readJson(file);
+    const result = (problem) => ({ problem, own: realm.own });
+    if (!doc) return result(`entity ${entity} not found at ${key}`);
     const rule = (doc.rules || []).find((r) => r.id === `${entity}-${m[3]}`);
-    if (!rule) return `rule ${ruleId} not found in ${key}`;
+    if (!rule) return result(`rule ${ruleId} not found in ${key}`);
     // R (Retired) and T (Terminated) are the schema's end-of-life states.
-    if (rule.state === 'R' || rule.state === 'T') return `rule ${ruleId} is ${rule.state === 'R' ? 'retired' : 'terminated'}`;
-    return null;
+    if (rule.state === 'R' || rule.state === 'T') return result(`rule ${ruleId} is ${rule.state === 'R' ? 'retired' : 'terminated'}`);
+    return result(null);
   };
 }
 
@@ -254,7 +297,7 @@ async function makeRuleResolver({ github, cache = new Map() }) {
 // order (POLICY-006).
 async function loadPolicy({ github, policyGithub = github, root, kinds, checkRules = true }) {
   const files = [];
-  const ruleExists = await makeRuleResolver({ github: policyGithub });
+  const checkRule = await makeRuleResolver({ github: policyGithub });
 
   async function loadFile(source, depth, chain) {
     const key = sourceKey(source);
@@ -280,18 +323,21 @@ async function loadPolicy({ github, policyGithub = github, root, kinds, checkRul
       realm = parseSource(doc.realm, source);
       // Same repository at the same ref as this file needs no check; any other
       // repository does, even when its ref is spelt like this file's branch.
-      const sameRef = realm.owner.toLowerCase() === source.owner.toLowerCase() &&
-        realm.repo.toLowerCase() === source.repo.toLowerCase() && realm.ref === source.ref;
-      if (realm.remote && !sameRef && !realm.refChecked) {
+      if (realm.remote && !sameRepoAndRef(realm, source) && !realm.refChecked) {
         await assertImmutableRef({ github: policyGithub, owner: realm.owner, repo: realm.repo, ref: realm.ref });
       }
     }
     const own = (doc.policies || []).map((p) => ({ ...p, source: key, realm: realm ? sourceKey(realm) : null, _realm: realm }));
     if (checkRules) {
       for (const p of own) {
+        let ownCited = false;
         for (const r of p.rules) {
-          const problem = await ruleExists(p._realm, r);
+          const { problem, own } = await checkRule(p._realm, r);
           if (problem) throw new PolicyError(`policy '${p.id}' (${key}) cites ${r}: ${problem}`);
+          ownCited = ownCited || own;
+        }
+        if (!ownCited) {
+          throw new PolicyError(`policy '${p.id}' (${key}) cites no rule of its own realm, only of its dependencies (POLICY-005)`);
         }
       }
     }

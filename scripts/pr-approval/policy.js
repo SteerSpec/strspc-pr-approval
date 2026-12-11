@@ -54,7 +54,9 @@ function parseSource(source, from) {
   return { owner: from.owner, repo: from.repo, ref: from.ref, path: p, remote: from.remote, refChecked: from.refChecked };
 }
 
-const sourceKey = (s) => `${s.owner}/${s.repo}@${s.ref}/${s.path}`.toLowerCase();
+// Owner and repo are case-insensitive on GitHub; a ref and a path are not, so
+// v1 and V1, or APPROVE.json and approve.json, are different files.
+const sourceKey = (s) => `${s.owner.toLowerCase()}/${s.repo.toLowerCase()}@${s.ref}/${s.path}`;
 
 // POLICY-002: a full SHA, or a ref that exists as a tag and not as a branch.
 async function assertImmutableRef({ github, owner, repo, ref }) {
@@ -257,7 +259,8 @@ async function makeRuleResolver({ github, cache = new Map() }) {
     // Every remote dependency is checked, even one in the realm's own
     // repository and ref: a same-repository dependency is spelt relative.
     if (source.remote && !source.refChecked) {
-      const refKey = `${source.owner}/${source.repo}@${source.ref}`.toLowerCase();
+      // Owner and repo are case-insensitive on GitHub; a ref is not.
+      const refKey = `${source.owner.toLowerCase()}/${source.repo.toLowerCase()}@${source.ref}`;
       if (!checkedRefs.has(refKey)) {
         await assertImmutableRef({ github, owner: source.owner, repo: source.repo, ref: source.ref });
         checkedRefs.add(refKey);

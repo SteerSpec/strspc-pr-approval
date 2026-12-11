@@ -405,7 +405,7 @@ test('POLICY-009: a citation in a declared dependency resolves there, at its pin
 
 test('POLICY-009: a prefix naming the realm itself resolves in that realm', async () => {
   await load(prefixed(['dev.example.app:APPROVE-006']));
-  await assert.rejects(load(prefixed(['dev.example.app:APPROVE-042'])), /rule dev\.example\.app:APPROVE-042 not found in o\/r@main\/rules\/approve\.json/);
+  await assert.rejects(load(prefixed(['dev.example.app:APPROVE-042'])), /rule dev\.example\.app:APPROVE-042 not found in o\/r@main\/rules\/APPROVE\.json/);
 });
 
 test('POLICY-009: a relative dependency source resolves against the manifest', async () => {
@@ -442,6 +442,31 @@ test('POLICY-009: a remote dependency is ref-checked even in the realm\'s own re
     'o/r@main/rules/core/RUL.json': entity([{ id: 'RUL-004', state: 'D' }]),
   }, ['o/r:heads/main']);
   await assert.rejects(load(gh), /o\/r@main names a branch/);
+});
+
+test('POLICY-009: refs differing only in case are checked separately', async () => {
+  const gh = prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004', 'dev.other:OTH-001'], {
+    'o/r@main/rules/realm.json': manifest([
+      coreDep(),
+      { realm_id: 'dev.other', source: 'github://steerspec/STRSPC-RULES@V1.26.0/rules/other' },
+    ]),
+    'steerspec/STRSPC-RULES@V1.26.0/rules/other/OTH.json': entity([{ id: 'OTH-001', state: 'D' }]),
+  }, ['SteerSpec/strspc-rules:tags/v1.26.0', 'steerspec/STRSPC-RULES:heads/V1.26.0']);
+  await assert.rejects(load(gh), /steerspec\/STRSPC-RULES@V1\.26\.0 names a branch/);
+});
+
+test('POLICY-009: the same dependency path at tags differing only in case is read at each tag', async () => {
+  const at = (ref) => `SteerSpec/strspc-rules@${ref}/rules/core/RUL.json`;
+  const gh = prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004', 'dev.core.upper:RUL-005'], {
+    'o/r@main/rules/realm.json': manifest([
+      coreDep('github://SteerSpec/strspc-rules@v1/rules/core'),
+      { realm_id: 'dev.core.upper', source: 'github://SteerSpec/strspc-rules@V1/rules/core' },
+    ]),
+    // RUL-005 exists only at v1: served the v1 file, the V1 citation would pass.
+    [at('v1')]: entity([{ id: 'RUL-004', state: 'D' }, { id: 'RUL-005', state: 'D' }]),
+    [at('V1')]: entity([{ id: 'RUL-004', state: 'D' }]),
+  }, ['SteerSpec/strspc-rules:tags/v1', 'SteerSpec/strspc-rules:tags/V1']);
+  await assert.rejects(load(gh), /rule dev\.core\.upper:RUL-005 not found in steerspec\/strspc-rules@V1\/rules\/core\/RUL\.json/);
 });
 
 test('POLICY-009: a retired rule of a dependency is refused', async () => {

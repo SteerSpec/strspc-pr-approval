@@ -1,8 +1,8 @@
 name: 'SteerSpec PR Approval'
+# The Marketplace refuses a description of 125 characters or more.
 description: >-
-  Approves, and when a policy opts in merges, promotion, release, sync-back,
-  rules-pin and template-sync pull requests under a policy that cites a
-  SteerSpec rules realm.
+  Approves and optionally merges promotion, release, sync-back, rules-pin and
+  template-sync PRs under a rules-citing policy.
 author: 'SteerSpec'
 branding:
   icon: git-merge

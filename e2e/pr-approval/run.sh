@@ -220,7 +220,7 @@ mapfile -t all < <(jq -r '.scenarios[].name' "$MANIFEST")
 selected=("$@")
 ((${#selected[@]})) || selected=("${all[@]}")
 for name in "${selected[@]}"; do
-  printf '%s\n' "${all[@]}" | grep -qxF "$name" || fail "no scenario '$name' in scenarios.json"
+  grep -qxF -- "$name" <<<"$(printf '%s\n' "${all[@]}")" || fail "no scenario '$name' in scenarios.json"
   declare -F "sc_${name//-/_}" >/dev/null || fail "scenario '$name' has no sc_${name//-/_} in run.sh"
 done
 

@@ -444,6 +444,17 @@ test('POLICY-009: a remote dependency is ref-checked even in the realm\'s own re
   await assert.rejects(load(gh), /o\/r@main names a branch/);
 });
 
+test('POLICY-009: refs differing only in case are checked separately', async () => {
+  const gh = prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-004', 'dev.other:OTH-001'], {
+    'o/r@main/rules/realm.json': manifest([
+      coreDep(),
+      { realm_id: 'dev.other', source: 'github://steerspec/STRSPC-RULES@V1.26.0/rules/other' },
+    ]),
+    'steerspec/STRSPC-RULES@V1.26.0/rules/other/OTH.json': entity([{ id: 'OTH-001', state: 'D' }]),
+  }, ['SteerSpec/strspc-rules:tags/v1.26.0', 'steerspec/STRSPC-RULES:heads/V1.26.0']);
+  await assert.rejects(load(gh), /steerspec\/STRSPC-RULES@V1\.26\.0 names a branch/);
+});
+
 test('POLICY-009: a retired rule of a dependency is refused', async () => {
   await assert.rejects(load(prefixed(['APPROVE-006', 'dev.steerspec.core:RUL-001'])), /dev\.steerspec\.core:RUL-001 is retired/);
 });

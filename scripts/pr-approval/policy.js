@@ -257,7 +257,8 @@ async function makeRuleResolver({ github, cache = new Map() }) {
     // Every remote dependency is checked, even one in the realm's own
     // repository and ref: a same-repository dependency is spelt relative.
     if (source.remote && !source.refChecked) {
-      const refKey = `${source.owner}/${source.repo}@${source.ref}`.toLowerCase();
+      // Owner and repo are case-insensitive on GitHub; a ref is not.
+      const refKey = `${source.owner.toLowerCase()}/${source.repo.toLowerCase()}@${source.ref}`;
       if (!checkedRefs.has(refKey)) {
         await assertImmutableRef({ github, owner: source.owner, repo: source.repo, ref: source.ref });
         checkedRefs.add(refKey);

@@ -42,7 +42,8 @@ policies:
   - id: release
     kind: release
     rules: [APPROVE-006]
-    match: { base: main, authors: ['steerspec-sync[bot]'] }
+    match: { base: main }
+    options: { author: steerspec-sync[bot] }
     merge: { enabled: true }
 ```
 

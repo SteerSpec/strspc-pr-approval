@@ -21,7 +21,7 @@ const { copilotVeto, copilotRequireBlocker } = require('./copilot.js');
 const { mergePullRequest } = require('./merge.js');
 const { sweep, isSweep } = require('./sweep.js');
 const {
-  makeApiClient, stripApiHost, describeError, isFailedCheck, fetchCheckRuns, compareHead, dismissReview,
+  makeApiClient, stripApiHost, describeError, isFailedCheck, fetchCheckRuns, fetchMergeCheckRuns, compareHead, dismissReview,
   DEFAULT_COMPANION_WORKFLOW,
 } = require('./util.js');
 
@@ -279,12 +279,15 @@ async function decideInner({
   }
 
   // APPROVE-002
-  const readChecks = () => fetchCheckRuns({
+  const checkArgs = {
     github, context, owner, repo, headSha, companionWorkflow: cfg.companionWorkflow,
     selfWorkflow: cfg.selfWorkflow,
     defaultBranch: (pr.base.repo && pr.base.repo.default_branch) ||
       (context.payload && context.payload.repository && context.payload.repository.default_branch) || '',
-  });
+  };
+  const readChecks = () => fetchCheckRuns(checkArgs);
+  // MERGE-003: what may still hold an unstable PR back (merge.js).
+  const readMergeChecks = () => fetchMergeCheckRuns(checkArgs);
   const checkRuns = await readChecks();
   if (checkRuns.length === 0 && !cfg.allowNoChecks) return finish('skip', 'no checks on head SHA yet');
   const bad = checkRuns.find(isFailedCheck);
@@ -300,7 +303,7 @@ async function decideInner({
     return compared;
   };
   const listReviews = async () => reviews || loadReviews();
-  const ctx = { github, owner, repo, pr, policy, options, compare, checkRuns, listReviews, core, botLogin: cfg.botLogin };
+  const ctx = { github, owner, repo, pr, policy, options, compare, checkRuns, readMergeChecks, listReviews, core, botLogin: cfg.botLogin };
 
   // The kind's own proof (APPROVE-005..009).
   let proof;

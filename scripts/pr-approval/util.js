@@ -22,7 +22,8 @@ const describeError = (err) => `${(err && err.status) || ''} ${(err && err.messa
 // (other approval bots' included), and the dedupe below keeps only the latest
 // attempt per check, so a cancelled run left standing is not hiding a newer
 // failure. Merging stays safe either way: GitHub treats a cancelled REQUIRED
-// check as failing, and merge.js merges only a `clean` PR.
+// check as failing, and merge.js merges only a `clean` PR, or an `unstable`
+// one whose every check but this action's own runs passed outright.
 const CHECK_OK_CONCLUSIONS = ['success', 'neutral', 'skipped', 'cancelled', 'stale'];
 const isFailedCheck = (cr) =>
   cr.status === 'completed' && !CHECK_OK_CONCLUSIONS.includes(cr.conclusion);
@@ -107,10 +108,7 @@ async function isDefaultBranchRun({ github, owner, repo, cr, cache, workflow, de
   return run.event === 'workflow_dispatch' && Boolean(defaultBranch) && run.head_branch === defaultBranch;
 }
 
-async function fetchCheckRuns({
-  github, context, owner, repo, headSha, selfJobNames = [], companionWorkflow = DEFAULT_COMPANION_WORKFLOW,
-  selfWorkflow = '', defaultBranch = '',
-}) {
+async function listCheckRuns({ github, owner, repo, headSha }) {
   const all = [];
   let page = 1;
   while (true) {
@@ -120,6 +118,14 @@ async function fetchCheckRuns({
     if (all.length >= data.total_count || runs.length === 0) break;
     page++;
   }
+  return all.filter((cr) => cr != null);
+}
+
+async function fetchCheckRuns({
+  github, context, owner, repo, headSha, selfJobNames = [], companionWorkflow = DEFAULT_COMPANION_WORKFLOW,
+  selfWorkflow = '', defaultBranch = '',
+}) {
+  const all = await listCheckRuns({ github, owner, repo, headSha });
   const selfRunRe = new RegExp(`/runs/${String(context.runId)}(/|$)`);
   // A companion name always goes through the provenance check, even when a
   // caller named its own job the same: a name shortcut would let CI of that
@@ -149,6 +155,51 @@ async function fetchCheckRuns({
     if (!prev || ts > prev._ts || (ts === prev._ts && (cr.id || 0) > (prev.id || 0))) {
       latest.set(key, Object.assign({}, cr, { _ts: ts }));
     }
+  }
+  return [...latest.values()];
+}
+
+// The check runs that may hold an `unstable` PR back from merging (MERGE-003).
+// Stricter than fetchCheckRuns, whose leniency rests on merging needing
+// `clean`: a run is dropped only when it is an approver's job by name AND by
+// provenance. The name alone would let CI of that name through; the
+// provenance alone would let any other job of the same workflow file through
+// (a caller may add one). So: this action's job (strspc-pr-approval, this
+// job's id, selfJobNames) in this run, by its URL from the Actions app, or in a run of this
+// workflow's file that GitHub started from the default branch's copy
+// (isDefaultBranchRun), finished or not; and the companion's job
+// (COMPANION_JOBS) in such a run of the companion's file. Runs are deduped
+// per check suite, keeping the latest attempt of a re-run job, not per name:
+// a check of the same name in another workflow still counts on its own.
+async function fetchMergeCheckRuns({
+  github, context, owner, repo, headSha, selfJobNames = [], companionWorkflow = DEFAULT_COMPANION_WORKFLOW,
+  selfWorkflow = '', defaultBranch = '',
+}) {
+  const all = await listCheckRuns({ github, owner, repo, headSha });
+  const selfRunRe = new RegExp(`/runs/${String(context.runId)}(/|$)`);
+  const companionJobs = new Set(COMPANION_JOBS);
+  const selfJobs = new Set(['strspc-pr-approval', context.job, ...selfJobNames]
+    .filter((n) => n && !companionJobs.has(n)));
+  const cache = new Map();
+  const kept = [];
+  for (const cr of all) {
+    let approver = false;
+    if (selfJobs.has(cr.name)) {
+      // The URL is the check's to set: only a GitHub Actions run of this job
+      // name pointing at this run is this run.
+      approver = Boolean(cr.app && cr.app.slug === ACTIONS_APP_SLUG && cr.details_url && selfRunRe.test(cr.details_url)) ||
+        await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow: selfWorkflow, defaultBranch });
+    } else if (companionJobs.has(cr.name)) {
+      approver = await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow: companionWorkflow, defaultBranch });
+    }
+    if (!approver) kept.push(cr);
+  }
+  const latest = new Map();
+  for (const cr of kept) {
+    const suite = cr.check_suite && cr.check_suite.id;
+    const key = suite ? `${cr.name}::${cr.app && cr.app.id}::${suite}` : `run::${cr.id}`;
+    const prev = latest.get(key);
+    if (!prev || (cr.id || 0) > (prev.id || 0)) latest.set(key, cr);
   }
   return [...latest.values()];
 }
@@ -289,6 +340,7 @@ module.exports = {
   describeError,
   isFailedCheck,
   fetchCheckRuns,
+  fetchMergeCheckRuns,
   changedFileNames,
   compareHead,
   globToRegExp,

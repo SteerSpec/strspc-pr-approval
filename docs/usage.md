@@ -141,6 +141,7 @@ variables only. An organization variable it cannot override is reported as a not
 ## Branch protection
 
 The action approves a PR only when every check on its head is green, and merges only when GitHub
-reports the PR `clean`, so required checks, conversation resolution and stale-review dismissal in
+reports the PR `clean`, or `unstable` through nothing but the approvers' own runs (see
+[merging.md](merging.md)), so required checks, conversation resolution and stale-review dismissal in
 your rulesets keep applying. Turn on "Dismiss stale pull request approvals when new commits are
 pushed"; the action also withdraws its own approval of an older head (APPROVE-004).

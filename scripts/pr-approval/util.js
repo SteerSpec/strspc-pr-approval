@@ -161,27 +161,34 @@ async function fetchCheckRuns({
 
 // The check runs that may hold an `unstable` PR back from merging (MERGE-003).
 // Stricter than fetchCheckRuns, whose leniency rests on merging needing
-// `clean`: a run is dropped only when it is proven to be an approver's, never
-// by its name alone. That is this run (by its URL), or a run of this
-// workflow's or the companion's file that GitHub started from the default
-// branch's copy (isDefaultBranchRun), finished or not. And runs are deduped
+// `clean`: a run is dropped only when it is an approver's job by name AND by
+// provenance. The name alone would let CI of that name through; the
+// provenance alone would let any other job of the same workflow file through
+// (a caller may add one). So: this action's job (strspc-pr-approval, this
+// job's id, selfJobNames) in this run, by its URL, or in a run of this
+// workflow's file that GitHub started from the default branch's copy
+// (isDefaultBranchRun), finished or not; and the companion's job
+// (COMPANION_JOBS) in such a run of the companion's file. Runs are deduped
 // per check suite, keeping the latest attempt of a re-run job, not per name:
 // a check of the same name in another workflow still counts on its own.
 async function fetchMergeCheckRuns({
-  github, context, owner, repo, headSha, companionWorkflow = DEFAULT_COMPANION_WORKFLOW,
+  github, context, owner, repo, headSha, selfJobNames = [], companionWorkflow = DEFAULT_COMPANION_WORKFLOW,
   selfWorkflow = '', defaultBranch = '',
 }) {
   const all = await listCheckRuns({ github, owner, repo, headSha });
   const selfRunRe = new RegExp(`/runs/${String(context.runId)}(/|$)`);
+  const companionJobs = new Set(COMPANION_JOBS);
+  const selfJobs = new Set(['strspc-pr-approval', context.job, ...selfJobNames]
+    .filter((n) => n && !companionJobs.has(n)));
   const cache = new Map();
   const kept = [];
   for (const cr of all) {
-    if (cr.details_url && selfRunRe.test(cr.details_url)) continue;
     let approver = false;
-    for (const workflow of [selfWorkflow, companionWorkflow]) {
-      if (!approver && workflow) {
-        approver = await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow, defaultBranch });
-      }
+    if (selfJobs.has(cr.name)) {
+      approver = Boolean(cr.details_url && selfRunRe.test(cr.details_url)) ||
+        await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow: selfWorkflow, defaultBranch });
+    } else if (companionJobs.has(cr.name)) {
+      approver = await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow: companionWorkflow, defaultBranch });
     }
     if (!approver) kept.push(cr);
   }

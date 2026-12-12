@@ -476,7 +476,7 @@ const mergeChecks = (list, runs) => async () => fetchMergeCheckRuns({
       actions: { getWorkflowRun: async ({ run_id: id }) => ({ data: runs[id] }) },
     },
   },
-  context: { runId: 999 }, owner: 'o', repo: 'r', headSha: HEAD,
+  context: { runId: 999, job: 'strspc-pr-approval' }, owner: 'o', repo: 'r', headSha: HEAD,
   selfWorkflow: SELF, defaultBranch: 'develop',
 });
 const ciRuns = { 103: { event: 'pull_request', path: CI }, 104: { event: 'pull_request', path: CI } };
@@ -500,18 +500,25 @@ test('MERGE-003: cancelled runs of this workflow do not hold an unstable PR (#78
   assert.equal(calls.merge.length, 1);
 });
 
-test('MERGE-003: on an unstable PR a run is an approver\'s only by provenance, never by name', async () => {
+test('MERGE-003: on an unstable PR a run is an approver\'s only by its job name and its provenance together', async () => {
   for (const [label, extra, runs] of [
     ['CI job named like this one', actionsRun(1041, 'strspc-pr-approval', 'failure', { suite: 104 }), {}],
     ['unfinished CI job named like this one', actionsRun(1042, 'strspc-pr-approval', null, { suite: 104, status: 'in_progress' }), {}],
     ['run of this workflow from a PR review', actionsRun(1061, 'strspc-pr-approval', 'cancelled', { suite: 106 }),
       { 106: { event: 'pull_request_review', path: SELF } }],
     ['unreadable workflow run', actionsRun(1071, 'strspc-pr-approval', 'cancelled', { suite: 107 }), {}],
+    ['other job in a run of this workflow', actionsRun(1081, 'lint', 'failure', { suite: 108 }),
+      { 108: { event: 'pull_request_target', path: SELF } }],
+    ['other job in this run', actionsRun(9992, 'lint', null, { suite: 999, status: 'in_progress' }), {}],
+    ['other job in a run of the companion', actionsRun(1091, 'lint', 'cancelled', { suite: 109 }),
+      { 109: { event: 'workflow_run', path: '.github/workflows/auto-approve.yml' } }],
+    ['companion job in a run of this workflow', actionsRun(1101, 'auto-approve', 'failure', { suite: 110 }),
+      { 110: { event: 'pull_request_target', path: SELF } }],
   ]) {
     const list = [actionsRun(1031, 'node --test', 'success', { suite: 103 }), extra];
     const { args, calls } = unstableSetup({ readMergeChecks: mergeChecks(list, { ...ciRuns, ...runs }) });
     const r = await mergePullRequest(args);
-    assert.match(r.reason, /: strspc-pr-approval is (failure|in_progress|cancelled) \(MERGE-003\)$/, label);
+    assert.match(r.reason, /: (strspc-pr-approval|lint|auto-approve) is (failure|in_progress|cancelled) \(MERGE-003\)$/, label);
     assert.equal(calls.merge.length, 0, label);
   }
 });

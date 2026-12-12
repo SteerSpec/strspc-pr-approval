@@ -15,10 +15,11 @@ its own approval already standing) the action:
    `clean` already means required checks, conversation resolution and review requirements are
    satisfied, so the action does not re-implement them. `unstable` (a non-required check failing
    or pending) also merges when nothing but the approvers' own runs explain it, such as a run
-   the concurrency group cancelled. A run counts as an approver's only by provenance: the run
-   evaluating, or a run of this workflow's file or the companion's that GitHub started from the
-   default branch's copy (`pull_request_target`, `check_run`, `workflow_run`, `schedule`), never
-   by its name. Every other check, the latest attempt in each workflow run, must have passed
+   the concurrency group cancelled. A check counts as an approver's only by its job name and its
+   provenance together: this action's job in the run evaluating, or in a run of this workflow's
+   file that GitHub started from the default branch's copy (`pull_request_target`, `check_run`,
+   `workflow_run`, `schedule`), or the companion's `auto-approve` job in such a run of its file.
+   Any other job of those workflows still counts. Every other check, the latest attempt in each workflow run, must have passed
    outright (success, neutral or skipped, not cancelled), and every commit status must be
    `success`, which needs `statuses: read` on the job. Anything else waits for the next event.
 5. Merges with `sha` pinned to the evaluated head (MERGE-003), so a push in between fails the merge

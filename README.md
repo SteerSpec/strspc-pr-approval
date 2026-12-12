@@ -6,6 +6,7 @@
 
 **A GitHub Action that approves — and, when a policy opts in, merges — the pull requests Copilot never reviews: promotions (`develop` → `main`), release-please PRs, release sync-backs, rules pins and template syncs. Every decision follows a policy you control and cites the realm rules it enforced.**
 
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-PR%20Approval-161B22?labelColor=161B22&logo=github&logoColor=3FB950)](https://github.com/marketplace/actions/steerspec-pr-approval)
 [![CI](https://github.com/SteerSpec/strspc-pr-approval/actions/workflows/ci.yml/badge.svg)](https://github.com/SteerSpec/strspc-pr-approval/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SteerSpec/strspc-pr-approval?labelColor=161B22&color=161B22)](https://github.com/SteerSpec/strspc-pr-approval/releases)
 [![License](https://img.shields.io/badge/License-Apache%202.0-161B22.svg?labelColor=161B22)](LICENSE)

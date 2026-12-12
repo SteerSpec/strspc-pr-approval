@@ -383,10 +383,10 @@ test('APPROVE-013: a veto that cannot be evaluated merges nothing and hands the 
 
 // --- unstable through the action's own runs (MERGE-003) -----------------------
 
-const { fetchCheckRuns } = require('./util.js');
+const { fetchMergeCheckRuns } = require('./util.js');
 
 // An unstable PR whose filtered checks and commit statuses are given.
-function unstableSetup({ checks = [], statuses = [], totalCount = null, readChecks = null } = {}) {
+function unstableSetup({ checks = [], statuses = [], totalCount = null, readMergeChecks = null } = {}) {
   const s = setup({ current: { mergeable_state: 'unstable' } });
   s.calls.statuses = 0;
   s.github.rest.repos.getCombinedStatusForRef = async (p) => {
@@ -394,7 +394,7 @@ function unstableSetup({ checks = [], statuses = [], totalCount = null, readChec
     assert.equal(p.ref, HEAD);
     return { data: { statuses, total_count: totalCount === null ? statuses.length : totalCount } };
   };
-  s.args.ctx = { readChecks: readChecks || (async () => checks) };
+  s.args.ctx = { readMergeChecks: readMergeChecks || (async () => checks) };
   return s;
 }
 const ok = (name) => ({ name, status: 'completed', conclusion: 'success' });
@@ -446,55 +446,100 @@ test('MERGE-003: an unstable PR with more commit statuses than one page waits', 
 
 test('MERGE-003: an unstable PR without a check reader waits, and a failed read refuses', async () => {
   const { args, calls } = unstableSetup();
-  delete args.ctx.readChecks;
+  delete args.ctx.readMergeChecks;
   assert.equal((await mergePullRequest(args)).reason,
     'mergeable_state is unstable (a non-required check is failing or pending) (MERGE-003)');
   assert.equal(calls.merge.length, 0);
 
-  const failing = unstableSetup({ readChecks: async () => { throw httpError(502, 'bad gateway'); } });
+  const failing = unstableSetup({ readMergeChecks: async () => { throw httpError(502, 'bad gateway'); } });
   assert.equal((await mergePullRequest(failing.args)).reason, 'could not prepare the merge: 502 bad gateway');
   assert.equal(failing.calls.merge.length, 0);
 });
 
 // Release PR #78: two pull_request_target runs of this workflow were cancelled
 // by later events, and GitHub called the PR unstable although every other
-// check had passed. Through the real APPROVE-002 filter the PR merges; a CI
-// job of the same name from another workflow still blocks.
+// check had passed. The real merge filter (fetchMergeCheckRuns) drops them;
+// what it cannot prove to be an approver's run still holds the PR.
+const SELF = '.github/workflows/pr-approval.yml';
+const CI = '.github/workflows/ci.yml';
+const ACTIONS = { id: 15368, slug: 'github-actions' };
+const actionsRun = (id, name, conclusion, { suite = id, status = 'completed' } = {}) => ({
+  id, name, status, conclusion, app: ACTIONS, check_suite: { id: suite },
+  details_url: `https://github.com/o/r/actions/runs/${suite}/job/${id}`,
+});
+// ctx.readMergeChecks over the given check runs; `runs` maps a workflow run
+// (check suite) id to its event and file.
+const mergeChecks = (list, runs) => async () => fetchMergeCheckRuns({
+  github: {
+    rest: {
+      checks: { listForRef: async () => ({ data: { check_runs: list, total_count: list.length } }) },
+      actions: { getWorkflowRun: async ({ run_id: id }) => ({ data: runs[id] }) },
+    },
+  },
+  context: { runId: 999 }, owner: 'o', repo: 'r', headSha: HEAD,
+  selfWorkflow: SELF, defaultBranch: 'develop',
+});
+const ciRuns = { 103: { event: 'pull_request', path: CI }, 104: { event: 'pull_request', path: CI } };
+
 test('MERGE-003: cancelled runs of this workflow do not hold an unstable PR (#78)', async () => {
-  const SELF = '.github/workflows/pr-approval.yml';
-  const actions = { id: 15368, slug: 'github-actions' };
-  const run = (id, name, conclusion) => ({
-    id, name, status: 'completed', conclusion, app: actions, started_at: `2026-12-12T09:11:5${id % 10}Z`,
-    details_url: `https://github.com/o/r/actions/runs/${id}/job/${id}0`,
-  });
   const runs = {
     101: { event: 'pull_request_target', path: SELF },
     102: { event: 'pull_request_target', path: SELF },
-    103: { event: 'pull_request', path: '.github/workflows/ci.yml' },
-    104: { event: 'pull_request', path: '.github/workflows/ci.yml' },
+    105: { event: 'workflow_run', path: '.github/workflows/auto-approve.yml' },
+    ...ciRuns,
   };
-  const read = (extra = []) => async () => fetchCheckRuns({
-    github: {
-      rest: {
-        checks: {
-          listForRef: async () => {
-            const list = [run(101, 'strspc-pr-approval', 'cancelled'), run(102, 'strspc-pr-approval', 'cancelled'),
-              run(103, 'node --test', 'success'), ...extra];
-            return { data: { check_runs: list, total_count: list.length } };
-          },
-        },
-        actions: { getWorkflowRun: async ({ run_id: id }) => ({ data: runs[id] }) },
-      },
-    },
-    context: { runId: 999, job: 'strspc-pr-approval' }, owner: 'o', repo: 'r', headSha: HEAD,
-    selfWorkflow: SELF, defaultBranch: 'develop',
-  });
+  const list = [
+    actionsRun(1011, 'strspc-pr-approval', 'cancelled', { suite: 101 }),
+    actionsRun(1021, 'strspc-pr-approval', null, { suite: 102, status: 'in_progress' }),
+    actionsRun(1051, 'auto-approve', null, { suite: 105, status: 'queued' }),
+    actionsRun(9991, 'strspc-pr-approval', null, { suite: 999, status: 'in_progress' }), // this run
+    actionsRun(1031, 'node --test', 'success', { suite: 103 }),
+  ];
+  const { args, calls } = unstableSetup({ readMergeChecks: mergeChecks(list, runs) });
+  assert.deepEqual(await mergePullRequest(args), { merged: true, method: 'merge' });
+  assert.equal(calls.merge.length, 1);
+});
 
-  const clean = unstableSetup({ readChecks: read() });
-  assert.deepEqual(await mergePullRequest(clean.args), { merged: true, method: 'merge' });
+test('MERGE-003: on an unstable PR a run is an approver\'s only by provenance, never by name', async () => {
+  for (const [label, extra, runs] of [
+    ['CI job named like this one', actionsRun(1041, 'strspc-pr-approval', 'failure', { suite: 104 }), {}],
+    ['unfinished CI job named like this one', actionsRun(1042, 'strspc-pr-approval', null, { suite: 104, status: 'in_progress' }), {}],
+    ['run of this workflow from a PR review', actionsRun(1061, 'strspc-pr-approval', 'cancelled', { suite: 106 }),
+      { 106: { event: 'pull_request_review', path: SELF } }],
+    ['unreadable workflow run', actionsRun(1071, 'strspc-pr-approval', 'cancelled', { suite: 107 }), {}],
+  ]) {
+    const list = [actionsRun(1031, 'node --test', 'success', { suite: 103 }), extra];
+    const { args, calls } = unstableSetup({ readMergeChecks: mergeChecks(list, { ...ciRuns, ...runs }) });
+    const r = await mergePullRequest(args);
+    assert.match(r.reason, /: strspc-pr-approval is (failure|in_progress|cancelled) \(MERGE-003\)$/, label);
+    assert.equal(calls.merge.length, 0, label);
+  }
+});
 
-  const ci = unstableSetup({ readChecks: read([{ ...run(104, 'strspc-pr-approval', 'failure'), started_at: '2026-12-12T09:12:00Z' }]) });
-  const r = await mergePullRequest(ci.args);
-  assert.match(r.reason, /: strspc-pr-approval is failure \(MERGE-003\)$/);
-  assert.equal(ci.calls.merge.length, 0);
+test('MERGE-003: on an unstable PR a later check of the same name in another workflow hides no failure', async () => {
+  const list = [
+    actionsRun(1031, 'rules / lint', 'failure', { suite: 103 }),
+    actionsRun(1041, 'rules / lint', 'success', { suite: 104 }),
+  ];
+  const { args, calls } = unstableSetup({ readMergeChecks: mergeChecks(list, ciRuns) });
+  assert.match((await mergePullRequest(args)).reason, /: rules \/ lint is failure \(MERGE-003\)$/);
+  assert.equal(calls.merge.length, 0);
+});
+
+test('MERGE-003: on an unstable PR a re-run attempt replaces its failed attempt', async () => {
+  const list = [
+    actionsRun(1031, 'node --test', 'failure', { suite: 103 }),
+    actionsRun(1032, 'node --test', 'success', { suite: 103 }),
+  ];
+  const { args } = unstableSetup({ readMergeChecks: mergeChecks(list, ciRuns) });
+  assert.deepEqual(await mergePullRequest(args), { merged: true, method: 'merge' });
+});
+
+test('MERGE-003: an unstable PR waits when the commit statuses cannot be read', async () => {
+  const { args, github, calls } = unstableSetup({ checks: [ok('node --test')] });
+  github.rest.repos.getCombinedStatusForRef = async () => { throw httpError(403, 'Resource not accessible by integration'); };
+  const r = await mergePullRequest(args);
+  assert.equal(r.reason, 'mergeable_state is unstable (a non-required check is failing or pending): the commit statuses ' +
+    'cannot be read (403 Resource not accessible by integration); give the job statuses: read (MERGE-003)');
+  assert.equal(calls.merge.length, 0);
 });

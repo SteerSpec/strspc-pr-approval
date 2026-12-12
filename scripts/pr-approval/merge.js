@@ -110,13 +110,13 @@ function mergeableStateBlocker(state) {
 // checks: a superseded run cancelled by the caller's concurrency group stays on
 // the head as 'cancelled', and the run that is evaluating is still in
 // progress. They judge, they do not test, and this run is the later judgement.
-// So re-read the checks with the APPROVE-002 filter that drops those runs
-// (ctx.readChecks), and the commit statuses, which it does not cover. Returns
-// why the merge must wait, or null when only the action's own runs explain it.
+// So re-read the checks without the runs proven to be an approver's
+// (ctx.readMergeChecks, util.fetchMergeCheckRuns), and the commit statuses.
+// Returns why the merge must wait, or null when only those runs explain it.
 async function unstableBlocker({ github, owner, repo, headSha, ctx }) {
   const unstable = 'mergeable_state is unstable (a non-required check is failing or pending)';
-  if (!ctx || typeof ctx.readChecks !== 'function') return unstable;
-  const runs = await ctx.readChecks();
+  if (!ctx || typeof ctx.readMergeChecks !== 'function') return unstable;
+  const runs = await ctx.readMergeChecks();
   // Stricter than approval: a cancelled or stale run of anyone else's check
   // is not a pass here. isFailedCheck lets those through only because a merge
   // needed 'clean'.
@@ -124,7 +124,13 @@ async function unstableBlocker({ github, owner, repo, headSha, ctx }) {
   if (run) {
     return `${unstable}: ${run.name} is ${run.status === 'completed' ? run.conclusion : run.status}`;
   }
-  const { data } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: headSha, per_page: 100 });
+  let data;
+  try {
+    ({ data } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: headSha, per_page: 100 }));
+  } catch (err) {
+    if (![401, 403, 404].includes(err.status)) throw err;
+    return `${unstable}: the commit statuses cannot be read (${describeError(err)}); give the job statuses: read`;
+  }
   const statuses = (data && data.statuses) || [];
   if (data && data.total_count > statuses.length) {
     return `${unstable}: ${data.total_count} commit statuses, more than one page`;

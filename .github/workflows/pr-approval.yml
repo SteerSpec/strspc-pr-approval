@@ -75,6 +75,8 @@ jobs:
       # Reads the workflow run behind an unfinished `auto-approve` check, to tell
       # strspc-pr-review's job from CI of the same name.
       actions: read
+      # Reads the commit statuses before merging a PR GitHub calls unstable.
+      statuses: read
     # Serialize runs per PR. Sweeps share one group of their own and are never
     # cancelled: a sweep stopped halfway leaves the rest of its PRs for the next
     # tick, and a sweep never cancels a PR's own run.

@@ -28,8 +28,9 @@ inputs:
       Token used for every read (the PR, its reviews, check runs, commits, the
       policy file and the realm). Defaults to the workflow GITHUB_TOKEN; the
       caller grants it `contents: read`, `pull-requests: write`,
-      `checks: read` and `actions: read` (to tell strspc-pr-review's job
-      from CI of the same name).
+      `checks: read`, `actions: read` (to tell strspc-pr-review's job
+      from CI of the same name) and `statuses: read` (to merge a PR GitHub
+      calls unstable).
   merge-token:
     required: false
     default: ''

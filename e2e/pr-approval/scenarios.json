@@ -171,7 +171,7 @@
     "POLICY-005": "Checked when the policy loads, before any PR; policy.test.js covers it, and the sandbox's own policy cites a rule in each entry.",
     "POLICY-006": "No two sandbox policies match the same PR; policy.test.js covers first-match order.",
     "POLICY-009": "Checked when the policy loads, before any PR; the sandbox's policy cites no prefixed rule, and policy.test.js covers resolution through realm.json and its refusals.",
-    "MERGE-003": "release-merged shows the clean path; a refusal needs the head to move or the state to change inside one run, which merge.test.js drives.",
+    "MERGE-003": "release-merged shows the clean path; a refusal needs the head to move or the state to change inside one run, and the unstable path needs a cancelled run of this workflow on the head, all of which merge.test.js drives.",
     "MERGE-005": "Needs a release PR while develop holds an unpromoted changelog-visible commit; kinds/release.test.js and merge.test.js cover it."
   }
 }

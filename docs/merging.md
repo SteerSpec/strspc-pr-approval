@@ -13,7 +13,11 @@ its own approval already standing) the action:
 3. Asks the kind for a last-moment blocker — a release re-checks for unpromoted commits (MERGE-005).
 4. Re-reads the PR: the head must still be the evaluated SHA, and `mergeable_state` must be `clean`.
    `clean` already means required checks, conversation resolution and review requirements are
-   satisfied, so the action does not re-implement them. Anything else waits for the next event.
+   satisfied, so the action does not re-implement them. `unstable` (a non-required check failing
+   or pending) also merges when nothing but the approvers' own runs explain it: a run of this
+   workflow that the concurrency group cancelled, the run still evaluating, or the companion's.
+   Every other check must have passed outright (success, neutral or skipped, not cancelled), and
+   every commit status must be `success`. Anything else waits for the next event.
 5. Merges with `sha` pinned to the evaluated head (MERGE-003), so a push in between fails the merge
    instead of merging unreviewed code.
 

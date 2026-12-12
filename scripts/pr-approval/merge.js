@@ -3,7 +3,8 @@
 //
 //   MERGE-001  only when the matching policy enables merging (default off)
 //   MERGE-002  only with the merge token, never with GITHUB_TOKEN
-//   MERGE-003  only the evaluated head, only when GitHub reports it clean
+//   MERGE-003  only the evaluated head, only when GitHub reports it clean, or
+//              unstable through nothing but this action's own runs
 //   MERGE-004  the policy's method, else the one the base rules allow; never
 //              when the two disagree
 //   MERGE-005  (release) enforced by the kind's mergeBlocker
@@ -15,6 +16,9 @@
 const { describeError } = require('./util.js');
 
 const METHODS = ['merge', 'squash', 'rebase'];
+
+// The conclusions that let an unstable PR merge (see unstableBlocker).
+const MERGE_OK_CONCLUSIONS = ['success', 'neutral', 'skipped'];
 
 // Repository settings field for each merge method.
 const REPO_SETTING = {
@@ -99,6 +103,35 @@ function mergeableStateBlocker(state) {
     draft: 'it is a draft',
   }[state];
   return `mergeable_state is ${state}${why ? ` (${why})` : ''}`;
+}
+
+// MERGE-003, when GitHub says 'unstable': a check outside the required set is
+// failing or pending. Runs of this workflow and of the companion's are such
+// checks: a superseded run cancelled by the caller's concurrency group stays on
+// the head as 'cancelled', and the run that is evaluating is still in
+// progress. They judge, they do not test, and this run is the later judgement.
+// So re-read the checks with the APPROVE-002 filter that drops those runs
+// (ctx.readChecks), and the commit statuses, which it does not cover. Returns
+// why the merge must wait, or null when only the action's own runs explain it.
+async function unstableBlocker({ github, owner, repo, headSha, ctx }) {
+  const unstable = 'mergeable_state is unstable (a non-required check is failing or pending)';
+  if (!ctx || typeof ctx.readChecks !== 'function') return unstable;
+  const runs = await ctx.readChecks();
+  // Stricter than approval: a cancelled or stale run of anyone else's check
+  // is not a pass here. isFailedCheck lets those through only because a merge
+  // needed 'clean'.
+  const run = runs.find((cr) => cr.status !== 'completed' || !MERGE_OK_CONCLUSIONS.includes(cr.conclusion));
+  if (run) {
+    return `${unstable}: ${run.name} is ${run.status === 'completed' ? run.conclusion : run.status}`;
+  }
+  const { data } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: headSha, per_page: 100 });
+  const statuses = (data && data.statuses) || [];
+  if (data && data.total_count > statuses.length) {
+    return `${unstable}: ${data.total_count} commit statuses, more than one page`;
+  }
+  const status = statuses.find((st) => st && st.state !== 'success');
+  if (status) return `${unstable}: status ${status.context} is ${status.state}`;
+  return null;
 }
 
 // When this run posted the approval itself, GitHub recomputes mergeable_state
@@ -191,7 +224,9 @@ async function mergePullRequest({
       if (blocker) return refuse(blocker);
     }
 
-    const blocked = mergeableStateBlocker(current.mergeable_state);
+    const blocked = current.mergeable_state === 'unstable'
+      ? await unstableBlocker({ github, owner, repo, headSha, ctx })
+      : mergeableStateBlocker(current.mergeable_state);
     if (blocked) return refuse(`${blocked} (MERGE-003)`);
 
     // Last, after the settle wait: a review can land while it sleeps.
@@ -230,4 +265,5 @@ module.exports = {
   chooseMethod,
   allowedByRules,
   mergeableStateBlocker,
+  unstableBlocker,
 };

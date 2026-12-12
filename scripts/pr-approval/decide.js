@@ -300,7 +300,7 @@ async function decideInner({
     return compared;
   };
   const listReviews = async () => reviews || loadReviews();
-  const ctx = { github, owner, repo, pr, policy, options, compare, checkRuns, listReviews, core, botLogin: cfg.botLogin };
+  const ctx = { github, owner, repo, pr, policy, options, compare, checkRuns, readChecks, listReviews, core, botLogin: cfg.botLogin };
 
   // The kind's own proof (APPROVE-005..009).
   let proof;

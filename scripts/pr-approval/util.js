@@ -22,7 +22,8 @@ const describeError = (err) => `${(err && err.status) || ''} ${(err && err.messa
 // (other approval bots' included), and the dedupe below keeps only the latest
 // attempt per check, so a cancelled run left standing is not hiding a newer
 // failure. Merging stays safe either way: GitHub treats a cancelled REQUIRED
-// check as failing, and merge.js merges only a `clean` PR.
+// check as failing, and merge.js merges only a `clean` PR, or an `unstable`
+// one whose every check but this action's own runs passed outright.
 const CHECK_OK_CONCLUSIONS = ['success', 'neutral', 'skipped', 'cancelled', 'stale'];
 const isFailedCheck = (cr) =>
   cr.status === 'completed' && !CHECK_OK_CONCLUSIONS.includes(cr.conclusion);

@@ -6,9 +6,9 @@
     "description": "When the action may merge a pull request it approved, and how."
   },
   "rule_set": {
-    "version": "0.1.8",
-    "timestamp": "2026-11-15T17:51:02Z",
-    "hash": "blake3:8e3cb921d7d772f5d141f809c25234ab5324a31d8799ea94e81165e7e6b81d00"
+    "version": "0.1.9",
+    "timestamp": "2026-12-12T10:38:52Z",
+    "hash": "blake3:fe966a52ddf71bbc07781f9024e7fbfc94ddbe3f037ec69ecff89c4a51333f78"
   },
   "rules": [
     {
@@ -31,9 +31,9 @@
     },
     {
       "id": "MERGE-003",
-      "revision": 0,
+      "revision": 1,
       "state": "D",
-      "body": "The action MUST merge only the head commit it evaluated, and only when GitHub reports the pull request as cleanly mergeable.",
+      "body": "The action MUST merge only the head commit it evaluated, and only when GitHub reports the pull request as cleanly mergeable or as unstable solely through runs of its own or its companion approver's workflow.",
       "added_by": "github:pleberre",
       "added_at": "2026-11-09",
       "supersedes": null

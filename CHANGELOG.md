@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.3...v1.5.0) (2026-12-12)
+
+
+### Features
+
+* **policy:** resolve realm-prefixed rule IDs through the realm's dependencies ([#75](https://github.com/SteerSpec/strspc-pr-approval/issues/75)) ([fbae5f3](https://github.com/SteerSpec/strspc-pr-approval/commit/fbae5f34fa47182a3c02dfacb26fa8417af3d684))
+
+
+### Bug Fixes
+
+* **policy:** keep ref case when caching and checking realm dependencies ([#76](https://github.com/SteerSpec/strspc-pr-approval/issues/76)) ([a73b9fa](https://github.com/SteerSpec/strspc-pr-approval/commit/a73b9fabdddbf8c5fe41ffba0c5aaa7a639a6184))
+
 ## [1.4.3](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.2...v1.4.3) (2026-12-11)
 
 

@@ -510,6 +510,8 @@ test('MERGE-003: on an unstable PR a run is an approver\'s only by its job name 
     ['other job in a run of this workflow', actionsRun(1081, 'lint', 'failure', { suite: 108 }),
       { 108: { event: 'pull_request_target', path: SELF } }],
     ['other job in this run', actionsRun(9992, 'lint', null, { suite: 999, status: 'in_progress' }), {}],
+    ['third-party check pointing at this run', { ...actionsRun(9993, 'strspc-pr-approval', 'failure', { suite: 999 }),
+      app: { id: 1, slug: 'some-ci' }, check_suite: { id: 5 } }, {}],
     ['other job in a run of the companion', actionsRun(1091, 'lint', 'cancelled', { suite: 109 }),
       { 109: { event: 'workflow_run', path: '.github/workflows/auto-approve.yml' } }],
     ['companion job in a run of this workflow', actionsRun(1101, 'auto-approve', 'failure', { suite: 110 }),

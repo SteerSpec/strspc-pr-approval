@@ -165,7 +165,7 @@ async function fetchCheckRuns({
 // provenance. The name alone would let CI of that name through; the
 // provenance alone would let any other job of the same workflow file through
 // (a caller may add one). So: this action's job (strspc-pr-approval, this
-// job's id, selfJobNames) in this run, by its URL, or in a run of this
+// job's id, selfJobNames) in this run, by its URL from the Actions app, or in a run of this
 // workflow's file that GitHub started from the default branch's copy
 // (isDefaultBranchRun), finished or not; and the companion's job
 // (COMPANION_JOBS) in such a run of the companion's file. Runs are deduped
@@ -185,7 +185,9 @@ async function fetchMergeCheckRuns({
   for (const cr of all) {
     let approver = false;
     if (selfJobs.has(cr.name)) {
-      approver = Boolean(cr.details_url && selfRunRe.test(cr.details_url)) ||
+      // The URL is the check's to set: only a GitHub Actions run of this job
+      // name pointing at this run is this run.
+      approver = Boolean(cr.app && cr.app.slug === ACTIONS_APP_SLUG && cr.details_url && selfRunRe.test(cr.details_url)) ||
         await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow: selfWorkflow, defaultBranch });
     } else if (companionJobs.has(cr.name)) {
       approver = await isDefaultBranchRun({ github, owner, repo, cr, cache, workflow: companionWorkflow, defaultBranch });

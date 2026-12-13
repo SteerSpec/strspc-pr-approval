@@ -10,7 +10,7 @@
 version: 1
 realm: ../rules
 extends:
-  - github://SteerSpec/strspc-pr-approval@8d479b59ae5c84b26708d190e2334ee2d04ecfe9/presets/steerspec.yml # v1.5.0
+  - github://SteerSpec/strspc-pr-approval@70e0004b05e2e4a373d4a75fa6557e464b7f0c50/presets/steerspec.yml # v1.5.1
 policies:
   - id: release
     kind: release

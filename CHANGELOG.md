@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.5.0...v1.5.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **merge:** merge an unstable PR when only the approvers' own runs explain it ([#81](https://github.com/SteerSpec/strspc-pr-approval/issues/81)) ([9d9ac97](https://github.com/SteerSpec/strspc-pr-approval/commit/9d9ac97aef9c83254a490a8cf6c2f3caace98eb7))
+
 ## [1.5.0](https://github.com/SteerSpec/strspc-pr-approval/compare/v1.4.3...v1.5.0) (2026-12-12)
 
 

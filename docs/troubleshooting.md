@@ -12,7 +12,7 @@ summary. Find the reason below.
 | `… cites X: rule … not found` | The cited rule is not in the realm at that ref | Fix the ID or the `realm:` ref |
 | `no policy matches this PR` | Nothing selected it | Check `match` and the kind's default match ([policy-reference.md](policy-reference.md#kinds)) |
 | `PR author is the approving account` | Self-approval is impossible | Open those PRs with a different identity (an App) |
-| `no checks on head SHA yet` / `check still running` | Waiting | Make sure the gating workflow is listed under `workflow_run` in the caller; the hourly sweep re-evaluates it otherwise |
+| `no checks on head SHA yet` / `check still running` | Waiting | Make sure the gating workflow, a ruleset's required workflow included, is listed under `workflow_run` in the caller; the hourly sweep re-evaluates it otherwise |
 | `Copilot has not reviewed the PR yet` / `Copilot's latest review is of …` | `require.copilot-review` waits for a review of the head | The sweep picks it up within the hour after Copilot reviews; `gh workflow run pr-approval.yml` to run one now |
 | `sweep: …` | The summary of a scheduled or dispatched run | Each PR has its own `pr-approval pr=<n>` line above it |
 | `sweep failed: could not list the open PRs` | The workflow token cannot list PRs | The message names the status |

@@ -37,6 +37,8 @@ on:
   # REQUIRED IF YOUR CI IS GITHUB ACTIONS: list every workflow that gates PRs,
   # by its `name:`. Whichever finishes last is the run that sees every check
   # complete, so a workflow left out is a PR that is never re-evaluated.
+  # Count the workflows a ruleset requires too (in SteerSpec, 'strspc required'):
+  # they are not files in this repository, but they gate its PRs.
   workflow_run:
     workflows: ['CI']
     types: [completed]

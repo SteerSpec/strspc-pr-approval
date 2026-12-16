@@ -14,8 +14,12 @@ walk-through and `docs/policy-reference.md` for every field.
 gh api repos/<owner>/<repo> --jq '{default_branch, allow_auto_merge}'
 gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[] | select(.type=="pull_request") | .parameters.allowed_merge_methods]'
 ls .github/workflows   # every workflow that gates PRs goes under workflow_run.workflows
-# ...and every workflow a ruleset requires, by the name: in the file the rule points at
-gh api repos/<owner>/<repo>/rules/branches/<default branch> --jq '.[] | select(.type=="workflows") | .parameters.workflows[]'
+# ...and every workflow a ruleset requires. The rule names a file, often in another repository;
+# this prints that file's name:, the value workflow_run.workflows takes
+gh api repos/<owner>/<repo>/rules/branches/<default branch> \
+  --jq '.[] | select(.type=="workflows") | .parameters.workflows[]
+        | "repositories/\(.repository_id)/contents/\(.path)" + (if .ref then "?ref=\(.ref)" else "" end)' |
+  while read -r url; do gh api "$url" --jq .content | base64 -d | grep -m1 '^name:'; done
 ```
 
 Note who opens each kind of PR (`gh pr list --state merged --limit 50 --json author,headRefName,title`):

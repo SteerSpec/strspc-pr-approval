@@ -28,7 +28,7 @@ for the merge method that ruleset allows — the action already refuses to merge
 
 Copy [`templates/pr-approval.yml`](../templates/pr-approval.yml) to `.github/workflows/pr-approval.yml`
 and list every workflow that gates PRs under `workflow_run.workflows`, by its `name:`. That includes
-a workflow a ruleset requires, which is no file in the repository (in SteerSpec, `strspc required`).
+a workflow a ruleset requires, which is not a file in the repository (in SteerSpec, `strspc required`).
 A check whose workflow is not listed waits for a later event or the next sweep. Its `schedule:` and `workflow_dispatch:` triggers
 start the hourly [sweep](how-it-works.md#the-sweep), the fallback for a PR whose own event never
 arrived; delete `schedule:` to keep only the manual run.

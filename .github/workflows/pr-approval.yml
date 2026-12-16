@@ -45,7 +45,7 @@ on:
   # by its `name:`. Whichever finishes last is the run that sees every check
   # complete, so a workflow left out is a PR that is never re-evaluated.
   # 'strspc required' is the org's required workflow (ruleset strspc-gate): it
-  # is no file here, but it gates every PR and often finishes last.
+  # is not a file here, but it gates every PR and often finishes last.
   workflow_run:
     workflows: ['CI', 'E2E', 'strspc required']
     types: [completed]

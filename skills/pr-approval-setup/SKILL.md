@@ -15,13 +15,14 @@ gh api repos/<owner>/<repo> --jq '{default_branch, allow_auto_merge}'
 gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[] | select(.type=="pull_request") | .parameters.allowed_merge_methods]'
 ls .github/workflows   # every workflow that gates PRs goes under workflow_run.workflows
 # ...and every workflow a ruleset requires. The rule names a file, often in another repository;
-# this prints each file's workflow name, the value workflow_run.workflows takes
-gh api repos/<owner>/<repo>/rules/branches/<default branch> \
+# this prints each one's workflow name, the value workflow_run.workflows takes. A ruleset can
+# cover some branches only: run it for each branch PRs target (develop and main, say).
+gh api repos/<owner>/<repo>/rules/branches/<base branch> \
   --jq '.[] | select(.type=="workflows") | .parameters.workflows[]
         | "repositories/\(.repository_id)/contents/\(.path)" + (if .ref then "?ref=\(.ref)" else "" end)' |
   while read -r url; do
-    gh api "$url" --jq .content | base64 -d |
-      sed -n -E "s/^name:[[:space:]]*[\"']?([^\"']*)[\"']?[[:space:]]*$/\\1/p" | head -n1
+    gh api -H 'Accept: application/vnd.github.raw' "$url" |
+      sed -n -E -e "/^name:/{s/^name:[[:space:]]*//;s/[[:space:]]*\$//;s/^\"(.*)\"\$/\\1/;s/^'(.*)'\$/\\1/;p;q;}"
   done
 ```
 
